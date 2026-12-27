@@ -44,7 +44,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         check(args.video)
-    except StreamfixError as error:
+    except (StreamfixError, OSError) as error:
         line("Failed", str(error), file=sys.stderr)
         return 1
     return 0

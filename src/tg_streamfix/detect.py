@@ -53,7 +53,10 @@ def read_streams(path: Path) -> list[dict]:
     )
     if result.returncode != 0:
         raise StreamfixError(f"Reading streams failed: {result.stderr.strip()}")
-    return json.loads(result.stdout)["streams"]
+    streams = json.loads(result.stdout)["streams"]
+    if not any(s["codec_type"] in ("video", "audio") for s in streams):
+        raise StreamfixError("Not a valid MP4, or the file is incomplete (no video or audio found).")
+    return streams
 
 
 def describe_streams(streams: list[dict]) -> str:

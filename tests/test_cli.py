@@ -11,7 +11,13 @@ def run(monkeypatch, path) -> int:
     return main()
 
 
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg not installed")
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="FFmpeg or ffprobe not installed",
+)
+
+
+@needs_ffmpeg
 @pytest.mark.parametrize(
     ("flags", "position", "result"),
     [
@@ -42,6 +48,25 @@ def test_bad_file(monkeypatch, tmp_path, capsys, name, message):
     path.write_bytes(b"not a video at all")
     assert run(monkeypatch, path) == 1
     assert message in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_no_streams(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "sample_a.mp4"
+    path.write_bytes(b"\0\0\0\x08moov\0\0\0\x08mdat")
+    assert run(monkeypatch, path) == 1
+    assert "no video or audio found" in capsys.readouterr().err
+
+
+def test_unreadable_file(monkeypatch, tmp_path, capsys):
+    def deny(path):
+        raise PermissionError("Permission denied")
+
+    path = tmp_path / "sample_a.mp4"
+    path.touch()
+    monkeypatch.setattr("tg_streamfix.cli.read_boxes", deny)
+    assert run(monkeypatch, path) == 1
+    assert "Permission denied" in capsys.readouterr().err
 
 
 def test_missing_file(monkeypatch, tmp_path, capsys):
