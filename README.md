@@ -8,3 +8,7 @@ This usually happens because the video's header is at the end of the file or is 
 > Work in progress. For now it only tells you what is wrong with a video. It does not fix anything yet.
 
 It will need Python, [FFmpeg](https://ffmpeg.org) and [GPAC (MP4Box)](https://gpac.io).
+
+## License
+
+[MIT](LICENSE)
