@@ -1,0 +1,38 @@
+import pytest
+
+from tg_streamfix.boxes import Box
+from tg_streamfix.detect import HEADER_LIMIT, Action, Header, decide, describe_streams, find_header
+from tg_streamfix.errors import StreamfixError
+
+
+@pytest.mark.parametrize(
+    ("size", "at_start", "action"),
+    [
+        (HEADER_LIMIT - 1, True, Action.NONE),
+        (HEADER_LIMIT - 1, False, Action.FASTSTART),
+        (HEADER_LIMIT, True, Action.REGROUP),
+        (HEADER_LIMIT, False, Action.REGROUP),
+    ],
+)
+def test_decide(size, at_start, action):
+    assert decide(Header(size, at_start)) is action
+
+
+def test_header_position():
+    assert find_header([Box("moov", 0, 8), Box("mdat", 8, 8)]) == Header(8, True)
+    assert find_header([Box("mdat", 0, 8), Box("moov", 8, 8)]) == Header(8, False)
+
+
+@pytest.mark.parametrize("only", ["moov", "mdat"])
+def test_missing_box(only):
+    with pytest.raises(StreamfixError, match="missing"):
+        find_header([Box(only, 0, 8)])
+
+
+def test_describe_streams():
+    video = {"codec_type": "video", "codec_name": "hevc", "pix_fmt": "yuv420p10le", "avg_frame_rate": "60000/1001"}
+    cover = {"codec_type": "video", "codec_name": "mjpeg", "avg_frame_rate": "0/0"}
+    audio = {"codec_type": "audio", "codec_name": "opus", "avg_frame_rate": "0/0"}
+    data = {"codec_type": "data", "avg_frame_rate": "0/0"}
+    streams = [s | {"disposition": {"attached_pic": int(s is cover)}} for s in (video, cover, audio, data)]
+    assert describe_streams(streams) == "HEVC 10-bit, 59.94 fps, Opus"
