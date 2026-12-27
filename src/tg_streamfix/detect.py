@@ -10,7 +10,7 @@ from typing import NamedTuple
 from .boxes import Box
 from .errors import StreamfixError
 
-# Telegram Desktop reads at most 8 MiB of header; 7 leaves a safety margin.
+# Telegram Desktop expects the header within about the first 8 MiB; 7 leaves a safety margin.
 HEADER_LIMIT = 7 * 1024 * 1024
 
 CODEC_NAMES = {"h264": "H.264", "opus": "Opus"}
