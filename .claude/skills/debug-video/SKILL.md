@@ -19,7 +19,7 @@ argument-hint: "<video or report path>"
 tg-streamfix video.mp4 --check --json
 ```
 
-Command missing → `pip install -e .` in the repo. `notes` in the result → pass them on to the user. Report saved only when no known issue was found or the run failed. Only a report given → it holds the same values, plus top-level boxes and tool output.
+Command missing → `pip install -e .` in the repo. `notes` in the result → pass them on to the user. Report saved only when no known issue was found or the run failed. Only a report given → it holds the same values, plus top-level boxes and tool output. Header size there is the `size` of the `moov` box. Only the first 50 boxes are listed; `moov` not among them → ask for the video or its `--json` result.
 
 | Value | Tells |
 | --- | --- |
