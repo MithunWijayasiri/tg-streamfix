@@ -4,15 +4,15 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .boxes import read_boxes
-from .detect import HEADER_LIMIT, Action, decide, describe_boxes, describe_streams, find_header, read_streams
+from .detect import HEADER_LIMIT, Action, Video, decide, describe_streams, read_video
 from .errors import StreamfixError
-from .fixes import count_other_tracks, faststart, free_output_path, regroup, verify
+from .fixes import count_other_tracks, faststart, free_output_path, regroup, retime, verify, verify_timing
 from .report import Report
 
+# Tried in order until the header is small enough.
 FIXES = {
-    Action.FASTSTART: ("Fix 1", "move header to start", faststart),
-    Action.REGROUP: ("Fix 2", "regroup", regroup),
+    Action.FASTSTART: [("Fix 1", "move header to start", faststart)],
+    Action.REGROUP: [("Fix 2", "regroup", regroup), ("Fix 3", "retime", retime)],
 }
 
 GREY, GREEN, YELLOW, RED = 90, 92, 93, 91
@@ -31,19 +31,17 @@ def mb(size: int) -> str:
     return f"{size / 1024 / 1024:.1f} MB"
 
 
-def process(video: Path, report: Report) -> None:
-    if not video.is_file():
+def process(path: Path, report: Report) -> None:
+    if not path.is_file():
         raise StreamfixError("File not found.")
-    if video.suffix.lower() != ".mp4":
+    if path.suffix.lower() != ".mp4":
         raise StreamfixError("Unsupported file type. Only MP4 is handled for now.")
-    boxes = read_boxes(video)
-    report.add(describe_boxes(boxes))
-    header = find_header(boxes)
-    streams = read_streams(video, report)
+    video = read_video(path, report)
+    header = video.header
 
     position = "at start" if header.at_start else "at end"
     line("Checking", f"header {mb(header.size)}, {position} (limit {HEADER_LIMIT // 1024 // 1024} MB)")
-    line("", describe_streams(streams))
+    line("", describe_streams(video.streams))
 
     action = decide(header)
     if action is Action.NONE:
@@ -52,33 +50,40 @@ def process(video: Path, report: Report) -> None:
         report.add("No known issue found.")
         line("Report", report.save())
     else:
-        fix(video, streams, action, report)
+        fix(video, action, report)
 
 
-def fix(video: Path, streams: list[dict], action: Action, report: Report) -> None:
-    label, description, apply = FIXES[action]
-    line(label, f"{description}... ", end="")
-    try:
-        # Beside the original, so the final move stays on one drive.
-        with TemporaryDirectory(dir=video.parent, prefix="tg-streamfix-") as folder:
-            target = Path(folder, "out.mp4")
-            apply(video, target, report)
-            header, new_streams = verify(streams, target, report)
-            if not header.too_big:
-                saved = target.rename(free_output_path(video))
-    except (StreamfixError, OSError):
-        print("failed\n")
-        raise
-    if header.too_big:
-        print(f"{mb(header.size)}, still too big\n")
-        raise StreamfixError("The header is still too big. No other fix is available yet.")
-    print(f"{mb(header.size)}, OK\n")
+def fix(video: Video, action: Action, report: Report) -> None:
+    for label, description, apply in FIXES[action]:
+        line(label, f"{description}... ", end="")
+        try:
+            # Beside the original, so the final move stays on one drive.
+            with TemporaryDirectory(dir=video.path.parent, prefix="tg-streamfix-") as folder:
+                target = Path(folder, "out.mp4")
+                apply(video, target, report)
+                copy = verify(video, target, report)
+                if apply is retime:
+                    verify_timing(video, copy, report)
+                if not copy.header.too_big:
+                    saved = target.rename(free_output_path(video.path))
+        except (StreamfixError, OSError):
+            print("failed\n")
+            raise
+        if not copy.header.too_big:
+            print(f"{mb(copy.header.size)}, OK\n")
+            break
+        print(f"{mb(copy.header.size)}, still too big")
+    else:
+        print()
+        raise StreamfixError("Could not fix without re-encoding.")
 
     line("Saved", saved.name, GREEN)
-    if dropped := count_other_tracks(streams) - count_other_tracks(new_streams):
+    if dropped := count_other_tracks(video.streams) - count_other_tracks(copy.streams):
         line("Note", f"Data tracks left out, such as timecode: {dropped}", YELLOW)
-    if action is Action.FASTSTART:
+    if apply is faststart:
         line("Note", "Header position may not be the cause. If the copy won't play either, it is something else.", YELLOW)
+    if apply is retime:
+        line("Check", "Audio sync near the end of the copy.", YELLOW)
 
 
 def main() -> int:

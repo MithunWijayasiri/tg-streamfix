@@ -5,10 +5,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import NamedTuple
 
-from .boxes import Box
+from .boxes import Box, read_boxes
 from .errors import StreamfixError
 from .report import Report
 from .tools import run
+from .tracks import Track, read_tracks
 
 # Telegram Desktop gives up after reading 8 MiB without starting playback; 7 leaves a safety margin.
 HEADER_LIMIT = 7 * 1024 * 1024
@@ -30,6 +31,23 @@ class Header(NamedTuple):
     @property
     def too_big(self) -> bool:
         return self.size >= HEADER_LIMIT
+
+
+class Video(NamedTuple):
+    path: Path
+    header: Header
+    streams: list[dict]
+    tracks: list[Track]
+
+
+def read_video(path: Path, report: Report) -> Video:
+    boxes = read_boxes(path)
+    report.add(describe_boxes(boxes))
+    header = find_header(boxes)
+    streams = read_streams(path, report)
+    tracks = read_tracks(path, boxes)
+    report.add("\n".join(map(str, tracks)))
+    return Video(path, header, streams, tracks)
 
 
 def find_header(boxes: list[Box]) -> Header:
