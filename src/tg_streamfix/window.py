@@ -347,7 +347,7 @@ class Window(tools.Screen):
                 keep = "Press any key or drag in a video to keep the window open."
                 lines.append([(f" Closing in {self.countdown}... ", PLAIN), (keep, GREY)])
             else:
-                lines.append([(" Drag in more videos, or close the window. To copy text, select it and press Enter.", GREY)])
+                lines.append([(" Drag in more videos or close the window. Select text and press Enter to copy.", GREY)])
         # The console passes on only the first path, so the others can't be reported as missing.
         hint = " Windows 10 takes only the first of several dragged together. Drag in their folder instead."
         lines.append([(hint, GREY)])
@@ -359,8 +359,8 @@ class Window(tools.Screen):
         """The queue. If it doesn't fit, the current video and the failed ones go first."""
         name_width = max(16, min(36, max(sum(map(char_width, Path(entry.path).name)) for entry in self.queue)))
         blocks = [self.block(entry, name_width, width) for entry in self.queue]
-        if sum(map(len, blocks)) > height:  # shorten long reasons; the last line names the report
-            blocks = [[*block[:2], [*block[2], ("…", GREY)], block[-1]] if len(block) > 4 else block for block in blocks]
+        if sum(map(len, blocks)) > height:
+            blocks = [self.shorten(block) for block in blocks]
         if sum(map(len, blocks)) <= height:
             return [line for block in blocks for line in block]
         states = [entry.state for entry in self.queue]
@@ -378,6 +378,12 @@ class Window(tools.Screen):
             left -= len(blocks[i])
         lines = [line for i in sorted(shown) for line in blocks[i]]
         return [*lines, [(f"   … {len(blocks) - len(shown)} more not shown", GREY)]]
+
+    def shorten(self, block: list[Line]) -> list[Line]:
+        """Cut a long reason, but keep every line of the report's path."""
+        last = len(block) - 1
+        report = next((i for i, line in enumerate(block) if line[-1][0].lstrip().startswith("details in ")), last)
+        return [*block[:2], [*block[2], ("…", GREY)], *block[report:]] if report > 3 else block
 
     def block(self, entry: Entry, name_width: int, width: int) -> list[Line]:
         mark, color, _ = entry.state.value

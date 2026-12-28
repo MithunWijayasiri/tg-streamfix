@@ -343,6 +343,25 @@ def test_long_reason_is_shortened_when_the_queue_does_not_fit():
     assert "sample_b.mp4 " in text and "more not shown" not in text
 
 
+def test_shortened_reason_keeps_the_whole_report_path():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4", "sample_b.mp4"])
+    report = "C:\\" + "nested_folder\\" * 8 + "sample_a_report.txt"
+    shown.queue[0].state = State.FAILED
+    shown.queue[0].result.update(error="broken " * 90, report=report)
+    shown.queue[1].state = State.RUNNING
+    text = text_of(shown, 79, 25)
+    assert "broken…" in text and "sample_b.mp4 " in text
+    assert f"detailsin{report}" in "".join(text.split())
+
+
+def test_copy_hint_fits_80_columns():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4"])
+    shown.queue[0].state = State.FINE
+    assert "Select text and press Enter to copy." in text_of(shown, 79, 25)
+
+
 def test_tall_result_does_not_hide_shorter_ones():
     shown = Window(lambda video, result: None)
     shown.add([f"sample_{i}.mp4" for i in range(20)])
