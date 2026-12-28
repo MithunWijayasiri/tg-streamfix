@@ -2,12 +2,43 @@
 
 Fixes MP4 videos that won't stream in Telegram Desktop and ask for a full download instead.
 
-This usually happens because the video's header is at the end of the file or is too big. tg-streamfix will find the cause and write a fixed copy, without re-encoding whenever possible. Your original file is never changed.
+This usually happens because the video's header is too big, or sometimes because it is at the end of the file. tg-streamfix finds the cause and writes a fixed copy without re-encoding. Your original file is never changed.
 
 > [!NOTE]
-> Work in progress. For now it only tells you what is wrong with a video. It does not fix anything yet.
+> Work in progress. Some videos still have a header that is too big after regrouping. Those can't be fixed yet.
 
-It will need Python, [FFmpeg](https://ffmpeg.org) and [GPAC (MP4Box)](https://gpac.io).
+## Install
+
+You need Windows, Python 3.11 or newer, [FFmpeg](https://ffmpeg.org) and [GPAC (MP4Box)](https://gpac.io). GPAC is only used when the header is too big.
+
+```
+git clone https://github.com/MithunWijayasiri/tg-streamfix.git
+cd tg-streamfix
+pip install .
+```
+
+## Use
+
+```
+> tg-streamfix sample_b.mp4
+
+Checking   header 11.1 MB, at end (limit 7 MB)
+           HEVC 10-bit, 59.93 fps, Opus
+Fix 2      regroup... 7.0 MB, OK
+
+Saved      sample_b_fixed.mp4
+```
+
+| Problem | Fix |
+| --- | --- |
+| Header at the end | Fix 1 moves it to the start |
+| Header too big | Fix 2 regroups the video data so the header shrinks |
+
+The copy is saved next to the original. Before saving, tg-streamfix checks that the header is small enough and at the start, and that no video, audio or subtitle track was lost or changed length.
+
+## Reports
+
+If a fix fails or no known issue is found, a report is saved in `%LOCALAPPDATA%\tg-streamfix\reports`. It holds technical details about the video and the commands that were run. File names, folder paths and metadata tags are left out.
 
 ## License
 

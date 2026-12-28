@@ -3,7 +3,11 @@ import subprocess
 
 import pytest
 
-from tg_streamfix.cli import main
+from tg_streamfix.boxes import read_boxes
+from tg_streamfix.cli import FIXES, main
+from tg_streamfix.detect import Action, find_header
+from tg_streamfix.errors import StreamfixError
+from tg_streamfix.tools import GPAC_FOLDER
 
 
 def run(monkeypatch, path) -> int:
@@ -17,26 +21,100 @@ needs_ffmpeg = pytest.mark.skipif(
 )
 
 
-@needs_ffmpeg
-@pytest.mark.parametrize(
-    ("flags", "position", "result"),
-    [
-        ([], "at end", "Needs      Fix 1"),
-        (["-movflags", "+faststart"], "at start", "Result     No known issue found."),
-    ],
+needs_mp4box = pytest.mark.skipif(
+    shutil.which("MP4Box") is None and shutil.which("MP4Box", path=GPAC_FOLDER) is None,
+    reason="MP4Box not installed",
 )
-def test_real_video(monkeypatch, tmp_path, capsys, flags, position, result):
-    path = tmp_path / "sample a & 100%.mp4"
+
+NAME = "sample #1 é & 100%.mp4"
+
+
+def make_video(folder, *flags):
+    path = folder / NAME
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30:duration=1"]
-        + ["-f", "lavfi", "-i", "sine=duration=1", "-c:v", "mpeg4", "-c:a", "aac", *flags, str(path)],
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=30:duration=5"]
+        + ["-f", "lavfi", "-i", "sine=duration=5", "-map", "0", "-map", "1", "-map", "1"]
+        + ["-c:v", "mpeg4", "-c:a", "aac", "-metadata", "title=private title", *flags, str(path)],
         check=True,
     )
+    return path
+
+
+def header_size(path) -> int:
+    return find_header(read_boxes(path)).size
+
+
+@needs_ffmpeg
+def test_nothing_to_fix(monkeypatch, tmp_path, capsys, reports):
+    path = make_video(tmp_path, "-movflags", "+faststart")
     assert run(monkeypatch, path) == 0
     out = capsys.readouterr().out
-    assert position in out
+    assert "at start" in out
     assert "MPEG4, 30 fps, AAC" in out
-    assert result in out
+    assert "Result     No known issue found." in out
+    assert r"reports\report-1.txt" in out
+    assert list(tmp_path.iterdir()) == [path]
+    assert "No known issue found" in (reports / "report-1.txt").read_text("utf-8")
+
+
+@needs_ffmpeg
+def test_fix_1(monkeypatch, tmp_path, capsys, reports):
+    path = make_video(tmp_path)
+    original = path.read_bytes()
+    assert run(monkeypatch, path) == 0
+    assert run(monkeypatch, path) == 0
+    out = capsys.readouterr().out
+    assert "Fix 1      move header to start... 0.0 MB, OK" in out
+    fixed = [tmp_path / f"{path.stem}_fixed.mp4", tmp_path / f"{path.stem}_fixed_2.mp4"]
+    assert all(f"Saved      {f.name}" in out for f in fixed)
+    assert sorted(tmp_path.iterdir()) == sorted([path, *fixed])
+    assert all(find_header(read_boxes(f)).at_start for f in fixed)
+    assert path.read_bytes() == original
+    assert not reports.exists()
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_fix_2(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    original = path.read_bytes()
+    limit = header_size(path)
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", limit)
+    assert run(monkeypatch, path) == 0
+    assert "Fix 2      regroup... 0.0 MB, OK" in capsys.readouterr().out
+    fixed = tmp_path / f"{path.stem}_fixed.mp4"
+    assert header_size(fixed) < limit
+    assert path.read_bytes() == original
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_still_too_big(monkeypatch, tmp_path, capsys, reports):
+    path = make_video(tmp_path)
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", 100)
+    assert run(monkeypatch, path) == 1
+    captured = capsys.readouterr()
+    assert "still too big" in captured.out
+    assert "Failed     The header is still too big" in captured.err
+    assert list(tmp_path.iterdir()) == [path]
+    report = (reports / "report-1.txt").read_text("utf-8")
+    assert "MP4Box" in report
+    for private in (path.stem, str(tmp_path), tmp_path.as_posix(), "private title"):
+        assert private not in report
+
+
+@needs_ffmpeg
+def test_fix_fails(monkeypatch, tmp_path, capsys, reports):
+    def fail(source, target, report):
+        target.write_bytes(b"partial")
+        raise StreamfixError("Moving the header failed.")
+
+    path = make_video(tmp_path)
+    monkeypatch.setitem(FIXES, Action.FASTSTART, ("Fix 1", "move header to start", fail))
+    assert run(monkeypatch, path) == 1
+    assert "move header to start... failed" in capsys.readouterr().out
+    assert list(tmp_path.iterdir()) == [path]
+    assert "Failed: Moving the header failed." in (reports / "report-1.txt").read_text("utf-8")
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,5 @@
 import json
 import re
-import shutil
-import subprocess
 from enum import Enum
 from fractions import Fraction
 from pathlib import Path
@@ -9,9 +7,12 @@ from typing import NamedTuple
 
 from .boxes import Box
 from .errors import StreamfixError
+from .report import Report
+from .tools import run
 
-# Telegram Desktop expects the header within about the first 8 MiB; 7 leaves a safety margin.
+# Telegram Desktop gives up after reading 8 MiB without starting playback; 7 leaves a safety margin.
 HEADER_LIMIT = 7 * 1024 * 1024
+MAX_FRAME_AREA = 3840 * 2160  # Telegram Desktop's own limit
 
 CODEC_NAMES = {"h264": "H.264", "opus": "Opus"}
 
@@ -26,6 +27,10 @@ class Header(NamedTuple):
     size: int
     at_start: bool
 
+    @property
+    def too_big(self) -> bool:
+        return self.size >= HEADER_LIMIT
+
 
 def find_header(boxes: list[Box]) -> Header:
     moov = next((b for b in boxes if b.type == "moov"), None)
@@ -36,24 +41,26 @@ def find_header(boxes: list[Box]) -> Header:
 
 
 def decide(header: Header) -> Action:
-    if header.size >= HEADER_LIMIT:
+    if header.too_big:
         return Action.REGROUP
     return Action.NONE if header.at_start else Action.FASTSTART
 
 
-def read_streams(path: Path) -> list[dict]:
-    ffprobe = shutil.which("ffprobe")
-    if ffprobe is None:
-        raise StreamfixError("FFmpeg not found. Run: winget install --id Gyan.FFmpeg, then reopen the terminal.")
-    result = subprocess.run(
-        [ffprobe, "-v", "error", "-show_streams", "-of", "json", "-i", str(path.resolve())],
-        capture_output=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if result.returncode != 0:
-        raise StreamfixError(f"Reading streams failed: {result.stderr.strip()}")
-    streams = json.loads(result.stdout)["streams"]
+def describe_boxes(boxes: list[Box]) -> str:
+    """List the boxes for the report. Fragmented files can have thousands, so the list is cut."""
+    lines = [f"{b.type} offset={b.offset} size={b.size}" for b in boxes[:50]]
+    fragments = sum(b.type == "moof" for b in boxes)
+    return "\n".join([f"Boxes: {len(boxes)}, fragments (moof): {fragments}", *lines])
+
+
+def read_streams(path: Path, report: Report) -> list[dict]:
+    args = ["-v", "error", "-show_streams", "-of", "json", "-i", str(path)]
+    streams = json.loads(run("Reading streams", "ffprobe", args, report))["streams"]
+    for stream in streams:
+        stream.pop("tags", None)  # may hold private metadata, and nothing here needs it
+        if stream.get("width", 0) * stream.get("height", 0) > MAX_FRAME_AREA:
+            report.add("Frame area is over 3840 x 2160")
+    report.add(json.dumps(streams, indent=1))
     if not any(s["codec_type"] in ("video", "audio") for s in streams):
         raise StreamfixError("Not a valid MP4, or the file is incomplete (no video or audio found).")
     return streams

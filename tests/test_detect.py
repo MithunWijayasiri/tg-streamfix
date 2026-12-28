@@ -1,7 +1,15 @@
 import pytest
 
 from tg_streamfix.boxes import Box
-from tg_streamfix.detect import HEADER_LIMIT, Action, Header, decide, describe_streams, find_header
+from tg_streamfix.detect import (
+    HEADER_LIMIT,
+    Action,
+    Header,
+    decide,
+    describe_boxes,
+    describe_streams,
+    find_header,
+)
 from tg_streamfix.errors import StreamfixError
 
 
@@ -27,6 +35,12 @@ def test_header_position():
 def test_missing_box(only):
     with pytest.raises(StreamfixError, match="missing"):
         find_header([Box(only, 0, 8)])
+
+
+def test_describe_boxes_counts_fragments_and_cuts_list():
+    text = describe_boxes([Box("moof", 0, 8), Box("mdat", 8, 8)] * 100)
+    assert text.startswith("Boxes: 200, fragments (moof): 100")
+    assert len(text.splitlines()) == 51
 
 
 def test_describe_streams():
