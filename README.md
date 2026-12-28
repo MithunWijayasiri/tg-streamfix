@@ -73,7 +73,7 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 
 | Message | What to do |
 | --- | --- |
-| `FFmpeg not found` | Run `winget install --id Gyan.FFmpeg`, then close the window and try again in a new one |
+| `FFmpeg not found` | Run `winget install --id Gyan.FFmpeg`, then reopen the terminal |
 | `MP4Box not found` | Install [GPAC](https://gpac.io) |
 | `the following arguments are required: video` | Drop a video on the exe instead of double-clicking it, or name one in the command |
 | `unrecognized arguments` | Put quotes around names with spaces. Give or drop one video at a time |
