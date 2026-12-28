@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from tg_streamfix.boxes import read_boxes
-from tg_streamfix import cli, fixes
+from tg_streamfix import cli, fixes, window
 from tg_streamfix.cli import FIXES, main
 from tg_streamfix.detect import Action, find_header, read_video
 from tg_streamfix.errors import StreamfixError
@@ -80,96 +80,15 @@ def test_closed_stdin_is_not_own_window(monkeypatch):
     assert cli.own_window() is False
 
 
-@pytest.mark.parametrize(
-    ("text", "paths"),
-    [
-        ("", []),
-        ("   ", []),
-        (r"C:\videos\sample_a.mp4", [r"C:\videos\sample_a.mp4"]),
-        (r'"C:\my videos\sample a.mp4" ', [r"C:\my videos\sample a.mp4"]),
-        (r'C:\sample_a.mp4"D:\my videos\b.mp4"C:/c.mp4', [r"C:\sample_a.mp4", r"D:\my videos\b.mp4", "C:/c.mp4"]),
-        (r"C:\sample_a.MOVC:\b.mp4 C:\c.mp4", [r"C:\sample_a.MOV", r"C:\b.mp4", r"C:\c.mp4"]),
-        ("sample_a.mp4", ["sample_a.mp4"]),
-        (r'"\\server\share\my videos\sample a.mp4"', [r"\\server\share\my videos\sample a.mp4"]),
-        (r"C:\videos\\sample_a.mp4", [r"C:\videos\\sample_a.mp4"]),
-        (
-            r'C:\sample_a.mp4\\server\share\b.mp4"\\server\my share\c.mp4" \\server\share\d.mp4',
-            [r"C:\sample_a.mp4", r"\\server\share\b.mp4", r"\\server\my share\c.mp4", r"\\server\share\d.mp4"],
-        ),
-        (r'"\\server\share\a.ts""\\server\share\b.mp4"', [r"\\server\share\a.ts", r"\\server\share\b.mp4"]),
-    ],
-    ids=["empty", "spaces", "one", "quoted", "several", "no-separator", "no-drive", "network", "doubled", "mixed"]
-    + ["short-extension"],
-)
-def test_split_paths(text, paths):
-    assert cli.split_paths(text) == paths
-
-
-def in_own_window(monkeypatch, typed, *args):
-    """Run the exe's loop, typing each of `typed` at the prompt and then ending the input.
-
-    An exception in `typed` is raised at the prompt.
-    """
-    lines = iter(typed)
-
-    def read(prompt):
-        assert "Drag a video here" in prompt
-        try:
-            text = next(lines)
-        except StopIteration:
-            raise EOFError from None
-        if isinstance(text, BaseException):
-            raise text
-        return text
-
-    monkeypatch.setattr(cli, "own_window", lambda: True)
-    monkeypatch.setattr("builtins.input", read)
-    monkeypatch.setattr("sys.argv", ["tg-streamfix", *args])
-    assert main() == 0
-    assert next(lines, None) is None
-
-
-def test_window_goes_on_after_failures(monkeypatch, capsys):
-    in_own_window(monkeypatch, ["", r"C:\sample_b.mkvC:\sample_c.mp4"], r"C:\sample_a.mp4")
-    captured = capsys.readouterr()
-    assert [name in captured.out for name in ("sample_a.mp4", "sample_b.mkv", "sample_c.mp4")] == [True] * 3
-    assert captured.err.count("Failed     File not found.") == 3
-
-
-def test_window_stays_open_after_ctrl_c_at_the_prompt(monkeypatch, capsys):
-    in_own_window(monkeypatch, [KeyboardInterrupt(), r"C:\sample_a.mp4"])
-    assert "sample_a.mp4" in capsys.readouterr().out
-
-
-@pytest.mark.parametrize(
-    ("error", "shown"),
-    [(RuntimeError("boom"), "RuntimeError: boom"), (KeyboardInterrupt(), "Cancelled")],
-    ids=["crash", "ctrl-c"],
-)
-def test_window_goes_on_after_a_stopped_video(monkeypatch, capsys, error, shown):
-    seen = []
-
-    def stop(path, *unused):
-        seen.append(path.name)
-        raise error
-
-    monkeypatch.setattr(cli, "handle", stop)
-    in_own_window(monkeypatch, [r"C:\sample_b.mp4"], r"C:\sample_a.mp4")
-    captured = capsys.readouterr()
-    assert seen == ["sample_a.mp4", "sample_b.mp4"]
-    assert shown in captured.out + captured.err
-
-
-def test_window_applies_its_options_to_every_video(monkeypatch, capsys):
+def test_window_applies_its_options_to_every_video(monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "handle", lambda path, args, result: seen.append((path.name, args.check)))
-    in_own_window(monkeypatch, [r"C:\sample_b.mp4"], "--check", r"C:\sample_a.mp4")
+    monkeypatch.setattr(cli, "own_window", lambda: True)
+    monkeypatch.setattr(window, "read_console", lambda: iter([]))
+    monkeypatch.setattr(window, "CLOSE_AFTER", 0)
+    monkeypatch.setattr("sys.argv", ["tg-streamfix", "--check", r"C:\sample_a.mp4", r"C:\sample_b.mp4"])
+    assert main() == 0
     assert seen == [("sample_a.mp4", True), ("sample_b.mp4", True)]
-
-
-def test_window_survives_bad_options(monkeypatch, capsys):
-    in_own_window(monkeypatch, [r"C:\sample_a.mp4"], "--cpu")
-    assert "--cpu only works together with --30fps" in capsys.readouterr().err
 
 
 def test_temporary_folder_waits_for_a_locked_file(monkeypatch, tmp_path):
@@ -394,7 +313,7 @@ def test_fix_3(monkeypatch, tmp_path, tmp_path_factory, capsys):
     assert run(monkeypatch, path) == 0
     out = capsys.readouterr().out
     assert "Fix 2      regroup... 0.0 MB, still too big\nFix 3      retime... 0.0 MB, OK" in out
-    assert "Check      Audio sync" in out
+    assert "Check the audio sync" in out
 
     fixed = tmp_path / f"{path.stem}_fixed.mp4"
     assert sorted(tmp_path.iterdir()) == sorted([path, fixed])
@@ -609,6 +528,38 @@ def test_retime_with_a_start_between_ticks_of_the_copy(tmp_path, rate):
     copy = read_track(target, "vide")
     assert len(copy.timing) <= 2  # the last frame may differ
     assert copy.sample_times() == pytest.approx(read_track(path, "vide").sample_times(), abs=0.001)
+
+
+def make_video_with_audio_times(folder, times):
+    even, path = make_h264_video(folder), folder / "sample_a.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(even), "-c", "copy", "-bsf:a", f"setts=ts={times}", str(path)], check=True
+    )
+    return path
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_retime_keeps_audio_that_would_drift(tmp_path):
+    path = make_video_with_audio_times(tmp_path, "N*1000")  # 24 samples closer than the 1024 in a packet
+    source = read_video(path, Report(path))
+    target = tmp_path / "out.mp4"
+    fixes.retime(source, target, Report(path))
+    fixes.verify_timing(source, fixes.verify(source, target, Report(path)), Report(path))
+    assert read_track(target, "soun").sample_times() == read_track(path, "soun").sample_times()
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_retime_evens_out_a_big_audio_table(monkeypatch, tmp_path):
+    path = make_video_with_audio_times(tmp_path, r"N*1024+mod(N\,2)")
+    source = read_video(path, Report(path))
+    monkeypatch.setattr(fixes, "AUDIO_TIMING_LIMIT", 100)
+    assert len(read_track(path, "soun").timing) > 100
+    target = tmp_path / "out.mp4"
+    fixes.retime(source, target, Report(path))
+    fixes.verify_timing(source, fixes.verify(source, target, Report(path)), Report(path))
+    assert len(read_track(target, "soun").timing) <= 2  # the last packet may differ
 
 
 @needs_ffmpeg

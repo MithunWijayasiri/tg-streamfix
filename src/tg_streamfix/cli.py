@@ -3,16 +3,15 @@ import ctypes
 import io
 import json
 import os
-import re
 import shutil
 import signal
 import sys
 import time
-import traceback
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import mkdtemp
 
+from . import tools
 from .detect import HEADER_LIMIT, Action, Video, decide, describe_streams, read_video
 from .errors import StreamfixError
 from .fixes import (
@@ -42,8 +41,6 @@ FIXES = {
 CAUSES = {Action.FASTSTART: "header_at_end", Action.REGROUP: "header_too_big"}
 
 GREY, GREEN, YELLOW, RED = 90, 92, 93, 91
-
-PROMPT = "Drag a video here and press Enter. Close the window to quit.\n> "
 
 
 def paint(text: str, color: int | None, file) -> str:
@@ -139,6 +136,8 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
         if apply in (regroup, retime):
             find("MP4Box")  # a missing tool is not a failed fix: stop with how to install it
         line(label, f"{description}... ", end="")
+        if tools.screen:
+            tools.screen.step(f"{label}: {description}")
         try:
             # Beside the original, so the final move stays on one drive.
             with temporary_folder(video.path.parent, result) as folder:
@@ -181,7 +180,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
     if apply is faststart and not video.no_length:
         note(result, "Note", "Header position may not be the cause. If the copy won't play either, it is something else.")
     if apply is retime:
-        note(result, "Check", "Audio sync near the end of the copy.")
+        note(result, "Note", "Check the audio sync near the end of the copy.")
 
 
 def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
@@ -212,41 +211,19 @@ def own_window() -> bool:
     return kernel32.GetConsoleProcessList(processes, len(processes)) == 2
 
 
-def split_paths(text: str) -> list[str]:
-    """The videos named on a typed line.
-
-    Explorer pastes a dropped path, in quotes if it has spaces, and several drops end up side by side.
-    """
-    # Neither a quote nor a second "X:\" can be part of a Windows path. A network path, "\\server\share", starts a new one
-    # after a space or an extension: elsewhere two backslashes can be part of one path.
-    parts = re.split(r'"|(?=[A-Za-z]:[\\/])|(?:(?<=\s)|(?<=\.\w{3})|(?<=\.\w{4}))(?=\\\\)', text)
-    return [path for part in parts if (path := part.strip())]
-
-
 def window(argv: list[str]) -> None:
-    """Fix the videos dropped on the exe, then each one dragged into its window, until the window is closed."""
+    """Fix the videos dropped on the exe, and those dragged into its window."""
+    # Imported here: it needs Windows.
+    from .window import Window
+
     options = [a for a in argv if a.startswith("-")]  # such as from a shortcut; they apply to every video
     videos = [a for a in argv if not a.startswith("-")]
-    while True:
-        for video in videos:
-            line("Video", Path(video).name)
-            try:
-                run([video, *options])
-            except KeyboardInterrupt:
-                print()
-                line("Cancelled", "Nothing was saved.", YELLOW)
-            except SystemExit:
-                pass  # bad options; argparse has said why
-            except Exception:
-                traceback.print_exc()
-            print()
-        try:
-            videos = split_paths(input(PROMPT))
-        except EOFError:
-            return
-        except KeyboardInterrupt:
-            print()
-            videos = []
+
+    def handle_one(video: str, result: dict) -> None:
+        args = parse([video, *options])
+        handle(args.video.absolute(), args, result)
+
+    Window(handle_one).run(videos)
 
 
 def main() -> int:
@@ -261,8 +238,7 @@ def main() -> int:
     return 0
 
 
-def run(argv: list[str]) -> int:
-    """Handle one video, named in `argv` along with the options."""
+def parse(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="tg-streamfix",
         description="Fix an MP4 that won't stream in Telegram Desktop. The original is never changed.",
@@ -276,7 +252,12 @@ def run(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.cpu and not args.fps30:
         parser.error("--cpu only works together with --30fps")
+    return args
 
+
+def run(argv: list[str]) -> int:
+    """Handle one video, named in `argv` along with the options."""
+    args = parse(argv)
     video = args.video.absolute()
     keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error")
     result: dict = dict.fromkeys(keys) | {"notes": []}
