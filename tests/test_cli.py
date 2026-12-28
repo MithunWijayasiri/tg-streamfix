@@ -1,3 +1,4 @@
+import _winapi
 import json
 import shutil
 import signal
@@ -739,6 +740,25 @@ def test_folder_without_videos(monkeypatch, tmp_path, capsys):
     (tmp_path / "sample_a_fixed.mp4").touch()
     assert run(monkeypatch, tmp_path, "--json") == 1
     assert "No MP4 to fix in this folder." in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_folder_without_videos_is_not_counted_as_a_video(monkeypatch, tmp_path, capsys):
+    assert run(monkeypatch, tmp_path) == 1
+    captured = capsys.readouterr()
+    assert "No MP4 to fix in this folder." in captured.err
+    assert "Video" not in captured.out
+    assert "Done" not in captured.out
+
+
+def test_folder_reports_a_broken_link(monkeypatch, tmp_path, capsys):
+    target = tmp_path / "target"
+    target.mkdir()
+    _winapi.CreateJunction(str(target), str(tmp_path / "sample_a.mp4"))  # unlike a symlink, needs no extra rights
+    target.rmdir()
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    result = json.loads(capsys.readouterr().out)
+    assert Path(result["video"]).name == "sample_a.mp4"
+    assert result["error"] == "File not found."
 
 
 def test_unreadable_folder(monkeypatch, tmp_path, capsys):

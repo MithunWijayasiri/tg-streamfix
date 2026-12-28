@@ -269,10 +269,13 @@ def run(argv: list[str]) -> int:
     if not os.path.isdir(path):
         return run_one(path, args, empty_result(), indent=1)
 
+    videos = expand(path)
+    if videos == [path]:  # nothing to fix in it, or no access
+        return run_one(path, args, {"video": str(path)} | empty_result(), indent=None)
+
     # Imported here: it needs Windows.
     from .window import Entry, State
 
-    videos = expand(path)
     entries = []
     for number, video in enumerate(videos, 1):
         if not args.json:

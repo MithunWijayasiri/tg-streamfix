@@ -227,8 +227,11 @@ def free_output_path(video: Path, suffix: str) -> Path:
 
 def videos_in(folder: Path) -> list[Path]:
     """The MP4s in a folder by name, without subfolders and this tool's own copies."""
+    # Not isfile(): it is also false for a broken link or a file without access, which would then go unreported.
     return sorted(
-        p for p in folder.iterdir() if p.suffix.lower() == ".mp4" and not COPY_NAME.search(p.stem) and os.path.isfile(p)
+        p
+        for p in folder.iterdir()
+        if p.suffix.lower() == ".mp4" and not COPY_NAME.search(p.stem) and not os.path.isdir(p)
     )
 
 
