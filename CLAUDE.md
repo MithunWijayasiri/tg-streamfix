@@ -30,7 +30,7 @@ tg-streamfix samples
 - `.github/workflows/ci.yml`: `mypy` and `pytest` on every PR and push to `main`; FFmpeg and MP4Box pinned by URL and checksum; a skipped test fails the run
 - `.github/workflows/release.yml`: on tag `v*`, checks that tag matches `version` and its commit is on `main`, runs `ci.yml`, then builds `tg-streamfix.exe` (PyInstaller version pinned there) and publishes it with SHA-256 file
 
-Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v` + version). Never create or push tags.
+Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`), merge, user pushes matching tag (`v` + version). Right after: PR that sets the next version with `.dev0`, such as `0.3.0.dev0`, so test builds never show a released version. Never create or push tags.
 
 ## Rules
 
