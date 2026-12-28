@@ -23,6 +23,7 @@ from threading import RLock, Thread
 
 from . import tools
 from .detect import HEADER_LIMIT
+from .fixes import expand
 
 CLOSE_AFTER = 5  # seconds
 TYPING_PAUSE = 0.2  # seconds; a dropped path arrives much faster than that
@@ -189,7 +190,7 @@ class Window(tools.Screen):
                 self.out.flush()
 
     def add(self, videos: list[str]) -> None:
-        self.queue += [Entry(video) for video in videos]
+        self.queue += [Entry(str(path)) for video in videos for path in expand(Path(video))]
 
     def wait(self) -> bool:
         """Wait for a video. False if the window should close instead."""
@@ -245,6 +246,7 @@ class Window(tools.Screen):
     def listen(self) -> None:
         """Queue what is dropped or typed, also during a fix."""
         checked = ""
+        dropped = False
         while not self.closed:
             try:
                 text = self.keys.get(timeout=TYPING_PAUSE)
@@ -255,13 +257,15 @@ class Window(tools.Screen):
                     checked = self.typed
                     videos = split_paths(checked)
                     # Not Path.is_file(): before Python 3.14 it can raise, for example without access, and end this thread.
-                    # Only the last one: text left from before, such as a folder, must not hold up a dropped video.
-                    if videos and os.path.isfile(videos[-1]):
+                    # Only the last one: text left from before must not hold up a dropped video.
+                    # A folder only if dropped: one being typed names its parent folders on the way.
+                    if videos and (os.path.isfile(videos[-1]) or dropped and os.path.isdir(videos[-1])):
                         self.add(videos)
                         self.typed = checked = ""
                 self.draw()  # also when the window was resized
                 continue
             self.hold = True
+            dropped = len(text) > 2  # typed keys arrive one by one
             for char in text:
                 if char == "\r":
                     self.add(split_paths(self.typed))
@@ -298,7 +302,7 @@ class Window(tools.Screen):
             middle = [*self.rows(width, height - len(top) - len(bottom) - 1), []]
         else:
             hint = "  You can add more at any time, also while one is being fixed."
-            middle = [[], [("  Drag a video into this window.", WHITE)], [(hint, GREY)], []]
+            middle = [[], [("  Drag a video or a folder into this window.", WHITE)], [(hint, GREY)], []]
         lines = []
         for line in [*top, *middle, *bottom][:height]:
             left, cut = width, []
@@ -328,7 +332,7 @@ class Window(tools.Screen):
             else:
                 lines.append([(" Drag in more videos, or close the window.", GREY)])
         # The console passes on only the first path, so the others can't be reported as missing.
-        hint = " Windows 10 takes only the first of several dragged together. Drop those on the exe icon instead."
+        hint = " Windows 10 takes only the first of several dragged together. Drag in their folder instead."
         lines.append([(hint, GREY)])
         if self.typed:
             lines.append([(" > " + self.typed, WHITE), ("   Enter adds it", GREY)])

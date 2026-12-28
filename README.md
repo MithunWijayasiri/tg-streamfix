@@ -51,7 +51,7 @@ pip install .
 ### The exe
 
 1. Open `tg-streamfix.exe`.
-2. Drag a video into the window. It joins the queue and starts by itself.
+2. Drag a video or a folder into the window. It joins the queue and starts by itself.
 3. Drag in more whenever you like, also while one is being fixed.
 
 ```
@@ -63,7 +63,9 @@ pip install .
  • sample_c.mp4      waiting
 ```
 
-Drag videos into the window one at a time: on Windows 10 it takes only the first of several dragged together. To start with several, select them and drop them on the `tg-streamfix.exe` icon in Explorer.
+Drag videos into the window one at a time: on Windows 10 it takes only the first of several dragged together. To add several at once, drag in their folder, or select them and drop them on the `tg-streamfix.exe` icon in Explorer.
+
+A folder adds every MP4 directly in it. Subfolders are skipped, and so are files whose names end like this tool's own copies, such as `sample_a_fixed.mp4`.
 
 Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed or was cancelled, the window closes after 5 seconds. With `--check`, it also stays open if a problem was found. Press any key to keep it open.
 
@@ -83,6 +85,8 @@ Fix 2      regroup... 7.0 MB, OK
 Saved      sample_b_fixed.mp4
 ```
 
+To fix every MP4 in a folder, name the folder instead of a video. A summary at the end counts the fixed, already fine and failed ones, and the exit code is 1 if any failed.
+
 A progress bar shows while FFmpeg or MP4Box works, but not when the output is piped or with `--json`.
 
 ### Options
@@ -90,7 +94,7 @@ A progress bar shows while FFmpeg or MP4Box works, but not when the output is pi
 | Option | Effect |
 | --- | --- |
 | `--check` | Only find the cause, write no video |
-| `--json` | Print the result as JSON, for scripts and AI agents |
+| `--json` | Print the result as JSON, for scripts and AI agents. For a folder: one line per video, with its path in `video` |
 | `--30fps` | Re-encode the video to 30 fps on an Nvidia GPU. Can't be combined with `--check` |
 | `--cpu` | With `--30fps`: use the CPU instead of the GPU (very slow) |
 
@@ -116,6 +120,7 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 | `the following arguments are required: video` | Name a video in the command |
 | `unrecognized arguments` | Put quotes around names with spaces. In a terminal, give one video at a time |
 | `File not found` | Check the path |
+| `No MP4 to fix in this folder` | Check that the MP4s are directly in the folder, not in a subfolder |
 | `Unsupported file type` | Only `.mp4` files are handled |
 | `Not a valid MP4, or the file is incomplete` | The download is often cut off. Download the video again |
 | `No known issue found` | The header is not the problem. See Reports below |

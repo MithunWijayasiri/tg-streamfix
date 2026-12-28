@@ -10,6 +10,7 @@ mypy src
 pytest
 tg-streamfix sample_a.mp4
 tg-streamfix sample_a.mp4 --check --json
+tg-streamfix samples
 ```
 
 ## Layout
@@ -17,7 +18,7 @@ tg-streamfix sample_a.mp4 --check --json
 - `src/tg_streamfix/boxes.py`: top-level MP4 box reader
 - `src/tg_streamfix/tracks.py`: header tables per track: timing entries, chunks, seek points
 - `src/tg_streamfix/detect.py`: `Video` (header, streams, tracks), ffprobe reading, decision rules, `HEADER_LIMIT`
-- `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names
+- `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names, videos in a folder
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box, progress bar
 - `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
 - `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, `own_window()`
@@ -34,10 +35,12 @@ Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v
 ## Rules
 
 - Never change or overwrite the original video.
-- Exe in its own window (drop, double-click) shows a queue: videos can be dropped at any time, no Enter needed. All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open. Ctrl+C cancels the current video, never ends the window. Own window = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video, then exit.
+- Exe in its own window (drop, double-click) shows a queue: videos can be dropped at any time, no Enter needed. All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open. Ctrl+C cancels the current video, never ends the window. Own window = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video or folder, then exit.
 - Fixes run in the window's main thread, because Ctrl+C arrives there; reading the console and queueing run in threads. Mouse selection is off: a click would freeze output, and the fix with it.
 - Window shows version from package metadata → exe build needs `--copy-metadata tg-streamfix`, or window crashes at start; `--help` doesn't catch that. Draws only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
-- Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, or drop several on the exe icon.
+- Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, drag in their folder, or drop several on the exe icon.
+- Folder → its `.mp4` files by name, no subfolders, no names ending in `_fixed`, `_30fps` (or with a number after). `--json` → one line per video with its path in `video`; a single video stays one indented object without it. Exit code 1 if any failed.
+- Window takes a folder without Enter only if its path arrived in one piece (dropped): a typed path names its parent folders on the way.
 - Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
 - Standard library only at runtime.
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.
@@ -54,6 +57,23 @@ Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v
 - FFmpeg and MP4Box can exit with 0 and still leave a bad copy → measure the copy, don't trust the exit code.
 - `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`, it changes playback speed.
 - Tests generate small files; never depend on real videos.
+
+## Decisions
+
+- No settings file, output folder, quality or overwrite options until someone needs them.
+- FFmpeg and MP4Box stay separate installs: bundling adds size and licence obligations.
+- Fix 3 limits stay until a real file tests more. MKV only if wanted.
+- No silent switch from GPU to CPU.
+
+## Playback confirmed by user
+
+| File | Desktop | Phone |
+| --- | --- | --- |
+| `sample_a.mp4`, unfixed (header at end alone) | Plays | Plays |
+| `sample_b.mp4`, `sample_c.mp4`, unfixed | Fails | Plays |
+| `sample_b.mp4` after Fix 2, `sample_c.mp4` after Fix 3 | Plays | Plays |
+| Real video with 13.6 MiB header, unfixed | Fails | Plays |
+| Same video after Fix 3 (5.5 MiB) | Plays | Plays, jump works |
 
 ## Full-size sample videos
 

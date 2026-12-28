@@ -680,3 +680,45 @@ def test_unreadable_file(monkeypatch, tmp_path, capsys):
 def test_missing_file(monkeypatch, tmp_path, capsys):
     assert run(monkeypatch, tmp_path / "sample_a.mp4") == 1
     assert "File not found" in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_folder(monkeypatch, tmp_path, capsys):
+    video = make_video(tmp_path).rename(tmp_path / "sample_b.mp4")
+    shutil.copy(video, tmp_path / "sample_b_fixed.mp4")
+    shutil.copy(video, tmp_path / "sample_b_30fps_2.mp4")
+    (tmp_path / "sample_a.mp4").write_bytes(b"broken")
+    (tmp_path / "notes.txt").touch()
+    (tmp_path / "more.mp4").mkdir()
+    before = set(tmp_path.iterdir())
+    assert run(monkeypatch, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "Video      sample_a.mp4 (1 of 2)" in out
+    assert "Video      sample_b.mp4 (2 of 2)" in out
+    assert out.endswith("Done       1 fixed, 1 failed\n")
+    assert set(tmp_path.iterdir()) - before == {tmp_path / "sample_b_fixed_2.mp4"}
+
+
+@needs_ffmpeg
+def test_folder_json_has_one_line_per_video(monkeypatch, tmp_path, capsys):
+    video = make_video(tmp_path).rename(tmp_path / "sample_a.mp4")
+    shutil.copy(video, tmp_path / "sample_b.mp4")
+    assert run(monkeypatch, tmp_path, "--check", "--json") == 0
+    results = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    assert [Path(r["video"]).name for r in results] == ["sample_a.mp4", "sample_b.mp4"]
+    assert [r["cause"] for r in results] == ["header_at_end"] * 2
+
+
+def test_folder_without_videos(monkeypatch, tmp_path, capsys):
+    (tmp_path / "sample_a_fixed.mp4").touch()
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    assert "No MP4 to fix in this folder." in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_unreadable_folder(monkeypatch, tmp_path, capsys):
+    def denied(folder):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    assert "Access is denied" in json.loads(capsys.readouterr().out)["error"]

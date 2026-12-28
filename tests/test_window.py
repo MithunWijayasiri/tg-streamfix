@@ -162,7 +162,7 @@ def test_dropped_video_is_not_held_up_by_earlier_text(monkeypatch, tmp_path):
     dropped.touch()
 
     def keys():
-        yield f'"{tmp_path}"'  # a folder
+        yield f'"{tmp_path}\\gone.mp4"'
         time.sleep(0.2)
         assert shown.queue == []
         yield f'"{dropped}"'  # no Enter
@@ -180,7 +180,53 @@ def test_dropped_video_is_not_held_up_by_earlier_text(monkeypatch, tmp_path):
 
     monkeypatch.setattr("time.sleep", sleep)
     shown.run([])
-    assert seen == [str(tmp_path), str(dropped)]
+    assert seen == [str(tmp_path / "gone.mp4"), str(dropped)]
+
+
+def test_dropped_folder_queues_its_videos(monkeypatch, tmp_path):
+    for name in ("sample_b.mp4", "sample_a.MP4", "sample_a_fixed.mp4", "notes.txt"):
+        (tmp_path / name).touch()
+    monkeypatch.setattr(window, "read_console", lambda: iter([f'"{tmp_path}"']))  # no Enter
+    monkeypatch.setattr(window, "CLOSE_AFTER", 1)
+    seen = []
+
+    def handle(video, result):
+        seen.append(Path(video).name)
+
+    shown = Window(handle)
+    end = time.monotonic() + 5
+
+    def sleep(seconds, sleep=time.sleep):
+        if len(seen) == 3 or time.monotonic() > end:
+            raise Stopped
+        sleep(seconds)
+
+    monkeypatch.setattr("time.sleep", sleep)
+    with pytest.raises(Stopped):
+        shown.run(["sample_c.mp4"])
+    assert seen == ["sample_c.mp4", "sample_a.MP4", "sample_b.mp4"]
+
+
+def test_typed_folder_needs_enter(monkeypatch, tmp_path):
+    (tmp_path / "sample_a.mp4").touch()
+
+    def keys():
+        yield from str(tmp_path)
+        time.sleep(0.2)
+        assert shown.queue == []
+        yield "\r"
+
+    monkeypatch.setattr(window, "read_console", keys)
+    seen = []
+    shown = Window(lambda video, result: seen.append(video))
+    shown.run([])
+    assert seen == [str(tmp_path / "sample_a.mp4")]
+
+
+def test_folder_without_videos_stays_in_the_queue(tmp_path):
+    shown = Window(lambda video, result: None)
+    shown.add([str(tmp_path)])
+    assert [entry.path for entry in shown.queue] == [str(tmp_path)]
 
 
 def test_goes_on_after_failures(monkeypatch):
