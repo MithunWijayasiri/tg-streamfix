@@ -580,7 +580,11 @@ def test_retime_with_a_start_between_ticks_of_the_copy(tmp_path, rate):
 
 @needs_ffmpeg
 @needs_mp4box
-def test_retime_with_opus_and_ticks_longer_than_the_copys(tmp_path):
+def test_retime_with_opus_and_ticks_longer_than_the_copys(monkeypatch, tmp_path):
+    def regroup(step, target, report):
+        assert not target.with_name("finer.mp4").exists()  # it would take disk space for nothing
+        interleave(step, target, report)
+
     path = tmp_path / "sample_a.mp4"
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60000/1001:duration=5"]
@@ -591,6 +595,7 @@ def test_retime_with_opus_and_ticks_longer_than_the_copys(tmp_path):
     source = read_video(path, Report(path))
     assert len(read_track(path, "vide").timing) > 10
     target = tmp_path / "out.mp4"
+    monkeypatch.setattr(fixes, "interleave", regroup)
     fixes.retime(source, target, Report(path))
     copy = fixes.verify(source, target, Report(path))
     fixes.verify_seek_points(source, copy)

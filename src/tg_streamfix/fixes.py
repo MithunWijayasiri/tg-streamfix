@@ -74,6 +74,7 @@ def retime(source: Video, target: Path, report: Report) -> None:
     args += ["-video_track_timescale", str(timescale)]
     # With FFmpeg's default movie timescale, MP4Box regroups only part of the file.
     run("Retiming", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report, length(source))
+    target.with_name("finer.mp4").unlink(missing_ok=True)  # as big as the video, so free its space before the next copy
     interleave(step, target, report)
 
 
