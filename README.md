@@ -4,7 +4,7 @@ Fixes MP4 videos that won't stream in Telegram Desktop and ask for a full downlo
 
 This usually happens because the video's header is too big, or sometimes because it is at the end of the file or gives no video length. tg-streamfix finds the cause and writes a fixed copy, without re-encoding unless you ask for it. Your original file is never changed.
 
-![The tg-streamfix window fixing three videos one after another](assets/preview.gif)
+![Three videos dragged with the mouse from a folder into the tg-streamfix window, which fixes them one after another](assets/preview.gif)
 
 ## What it does
 
