@@ -14,16 +14,18 @@ from tg_streamfix.errors import StreamfixError
 
 
 @pytest.mark.parametrize(
-    ("size", "at_start", "action"),
+    ("size", "at_start", "no_length", "action"),
     [
-        (HEADER_LIMIT - 1, True, Action.NONE),
-        (HEADER_LIMIT - 1, False, Action.FASTSTART),
-        (HEADER_LIMIT, True, Action.REGROUP),
-        (HEADER_LIMIT, False, Action.REGROUP),
+        (HEADER_LIMIT - 1, True, False, Action.NONE),
+        (HEADER_LIMIT - 1, False, False, Action.FASTSTART),
+        (HEADER_LIMIT, True, False, Action.REGROUP),
+        (HEADER_LIMIT, False, False, Action.REGROUP),
+        (HEADER_LIMIT - 1, True, True, Action.FASTSTART),
+        (HEADER_LIMIT, True, True, Action.REGROUP),
     ],
 )
-def test_decide(size, at_start, action):
-    assert decide(Header(size, at_start)) is action
+def test_decide(size, at_start, no_length, action):
+    assert decide(Header(size, at_start), no_length) is action
 
 
 def test_header_position():

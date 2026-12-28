@@ -35,7 +35,13 @@ Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v
 - "Press Enter to close." only when the exe owns its window (drop, double-click): frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent.
 - Standard library only at runtime.
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.
-- Header position and size decide the fix. Don't guess from codec or frame rate.
+- Header position, size and a missing video length decide the fix. Don't guess from codec or frame rate.
+- Fix 1 can grow the header (FFmpeg may store audio packets one by one) → goes on to Fix 2 and 3 if too big.
+- Fix 3 takes one H.264 or HEVC video and one AAC audio track.
+- Some real files give the video no length (`mdhd` duration 0 → ffprobe: duration 0, no `bit_rate`) → length from `stts`. Otherwise keep ffprobe's value. A copy without one is rejected.
+- No video length with header within limit → Fix 1 even if header at start, cause `no_video_length`: tdesktop `media_streaming_file.cpp` drops a stream with duration <= 0. Likely cause, no playback test yet.
+- Fix 3 rounds PTS-DTS, except near half a frame → rounds PTS itself (rounding everything from PTS put thousands of `sample_c.mp4` frames at the same time). A copy with more shared display times than the source is rejected.
+- `stts` can time more or fewer samples than `stsz` holds → `stsz` is right. MP4Box can't open a file with fewer → Fix 2 fails, Fix 3 (FFmpeg first) still runs.
 - `HEADER_LIMIT` is 7 MiB: for files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule. The margin covers the few parts read besides the header. Largest header confirmed playing is 6.98 MiB (fixed `sample_b.mp4`).
 - Every lossless fix must keep all seek points (`stss` entries): a copy that lost them plays from the start, but jumping ahead on a phone keeps loading. `--30fps` makes its own → max gap 60 frames (`verify_seek_gap`) instead of count; `libx265` needs `open-gop=0` for that. Never rebuild from raw HEVC with MP4Box; it keeps only IDR seek points.
 - FFmpeg and MP4Box can exit with 0 and still leave a bad copy → measure the copy, don't trust the exit code.

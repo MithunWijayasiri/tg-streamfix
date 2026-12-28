@@ -38,8 +38,8 @@ def retime(source: Video, target: Path, report: Report) -> None:
     if len(videos) != 1 or len(audios) != 1:
         raise StreamfixError("Cannot rebuild safely: it needs exactly one video and one audio track.")
     [video], [audio] = videos, audios
-    if (video.get("codec_name"), audio.get("codec_name")) != ("hevc", "aac"):
-        raise StreamfixError("Cannot rebuild safely: only HEVC video with AAC audio is supported.")
+    if video.get("codec_name") not in ("h264", "hevc") or audio.get("codec_name") != "aac":
+        raise StreamfixError("Cannot rebuild safely: only H.264 or HEVC video with AAC audio is supported.")
 
     # avg_frame_rate is skewed by the uneven timing this repairs.
     rate = Fraction(video["r_frame_rate"])
@@ -48,9 +48,13 @@ def retime(source: Video, target: Path, report: Report) -> None:
     video_frame = 1 / (rate * Fraction(video["time_base"]))
     audio_frame = 1024 / (int(audio["sample_rate"]) * Fraction(audio["time_base"]))
 
+    # A start between two ticks of the new timescale would make the copy's frame lengths round unevenly.
+    tick = 1 / (timescale * Fraction(video["time_base"]))
+
     step = target.with_name("step.mp4")
     args = ["-v", "warning", "-i", str(source.path), *MAPS, "-c", "copy"]
-    args += ["-bsf:v", snap(video_frame), "-bsf:a", snap(audio_frame), "-video_track_timescale", str(timescale)]
+    args += ["-bsf:v", snap(video_frame, tick), "-bsf:a", snap(audio_frame, Fraction(1))]
+    args += ["-video_track_timescale", str(timescale)]
     # With FFmpeg's default movie timescale, MP4Box regroups only part of the file.
     run("Retiming", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report)
     interleave(step, target, report)
@@ -75,13 +79,11 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
     if rate <= 30 and (average == "0/0" or Fraction(average) < 31):
         raise StreamfixError("The video is already 30 fps or lower.")
-    if "bit_rate" not in video:
-        raise StreamfixError("Cannot re-encode: the bitrate of the video is unknown.")
+    bitrate = video_bitrate(source, video)
     find("ffmpeg")  # or the GPU check would blame the GPU
     find("MP4Box")  # fail now, not after a long encode
     if "hevc_nvenc" in encoder:
         check_gpu(report)
-    bitrate = int(video["bit_rate"])
     fps = "30000/1001" if rate.denominator == 1001 else "30"
 
     nth = f"v:{videos.index(video)}"  # cover art can come before the video
@@ -111,14 +113,35 @@ def check_gpu(report: Report) -> None:
         raise StreamfixError(GPU_MISSING) from None
 
 
-def snap(frame: Fraction) -> str:
+def video_bitrate(source: Video, video: dict) -> int:
+    """FFmpeg reports none when the header gives the video no length, so it is what other tracks leave of the file."""
+    if "bit_rate" in video:
+        return int(video["bit_rate"])
+    # Cover art has id 0x0 and never a bitrate.
+    others = [s for s in source.streams if s["codec_type"] in ("video", "audio") and s.get("id") != "0x0"]
+    others.remove(video)
+    seconds = float(video.get("duration", 0))
+    if seconds and all("bit_rate" in s for s in others):
+        bitrate = int(source.path.stat().st_size * 8 / seconds) - sum(int(s["bit_rate"]) for s in others)
+        if bitrate > 0:
+            return bitrate
+    raise StreamfixError("Cannot re-encode: the bitrate of the video is unknown.")
+
+
+def snap(frame: Fraction, tick: Fraction) -> str:
     """FFmpeg filter that moves each packet to the nearest multiple of `frame`, given in the track's ticks.
 
-    Two packets never share a slot. Gaps stay, so audio and video can't drift apart.
+    The multiples count from the first decoding time, rounded to a multiple of `tick`. Two packets never share a decoding slot. Gaps stay, so audio and video can't drift apart.
     """
-    slot = f"round((DTS-STARTDTS)/({frame}))"
-    slot = rf"if(N\,max({slot}\,round((PREV_OUTDTS-STARTDTS)/({frame}))+1)\,0)"
-    return f"setts=dts=STARTDTS+({slot})*({frame}):pts=STARTDTS+({slot}+round((PTS-DTS)/({frame})))*({frame})"
+    start = f"round(STARTDTS/({tick}))*({tick})"
+    slot = f"round((DTS-{start})/({frame}))"
+    slot = rf"if(N\,max({slot}\,round((PREV_OUTDTS-{start})/({frame}))+1)\,0)"
+    # Rounding PTS-DTS keeps frames in step through jittery timestamps. Near half a frame it can put two frames
+    # at the same time, as next to a gap, so there the display time is rounded on its own.
+    offset = "(PTS-DTS)/({})".format(frame)
+    own = rf"max({slot}\,round((PTS-{start})/({frame})))"
+    shown = rf"if(gt(abs({offset}-round({offset}))\,0.25)\,{own}\,{slot}+round({offset}))"
+    return f"setts=dts={start}+({slot})*({frame}):pts={start}+({shown})*({frame})"
 
 
 def verify(source: Video, target: Path, report: Report) -> Video:
@@ -126,6 +149,8 @@ def verify(source: Video, target: Path, report: Report) -> Video:
     copy = read_video(target, report)
     if not copy.header.at_start:
         raise StreamfixError("The fixed copy was rejected: its header is not at the start.")
+    if copy.no_length:
+        raise StreamfixError("The fixed copy was rejected: its header gives the video no length.")
     for kind in TRACK_TYPES:
         before, after = durations(source.streams, kind), durations(copy.streams, kind)
         if len(before) != len(after):
@@ -167,6 +192,8 @@ def verify_timing(source: Video, copy: Video, report: Report) -> None:
         report.add(f"Largest time shift, {kind}: {shift:.4f} s")
         if shift > MAX_TIME_SHIFT:
             raise StreamfixError("The fixed copy was rejected: its timing moved too far from the original.")
+        if kind == "vide" and len(set(after)) < len(set(before)):
+            raise StreamfixError("The fixed copy was rejected: some frames would be shown at the same time.")
 
 
 def durations(streams: list[dict], kind: str) -> list[float]:

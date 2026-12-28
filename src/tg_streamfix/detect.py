@@ -38,6 +38,7 @@ class Video(NamedTuple):
     header: Header
     streams: list[dict]
     tracks: list[Track]
+    no_length: bool = False  # the header gives a video track no length
 
     def summary(self) -> dict:
         header = {**self.header._asdict(), "limit": HEADER_LIMIT, "too_big": self.header.too_big}
@@ -51,7 +52,23 @@ def read_video(path: Path, report: Report) -> Video:
     streams = read_streams(path, report)
     tracks = read_tracks(path, boxes)
     report.add("\n".join(json.dumps(t.summary()) for t in tracks))
-    return Video(path, header, streams, tracks)
+    no_length = fill_durations(streams, tracks)
+    return Video(path, header, streams, tracks, no_length)
+
+
+def fill_durations(streams: list[dict], tracks: list[Track]) -> bool:
+    """Some headers give a video no length, and ffprobe then reports 0. The track's timing table still has it.
+
+    Returns whether a video track had none.
+    """
+    lengths = {t.id: t.length() for t in tracks}
+    no_length = False
+    for stream in streams:
+        number = int(stream.get("id", "0"), 16)  # cover art is a stream without a track
+        if not float(stream.get("duration", 0)) and number in lengths:
+            stream["duration"] = str(lengths[number])
+            no_length = no_length or stream["codec_type"] == "video"
+    return no_length
 
 
 def find_header(boxes: list[Box]) -> Header:
@@ -62,10 +79,11 @@ def find_header(boxes: list[Box]) -> Header:
     return Header(moov.size, moov.offset < mdat.offset)
 
 
-def decide(header: Header) -> Action:
+def decide(header: Header, no_length: bool) -> Action:
     if header.too_big:
         return Action.REGROUP
-    return Action.NONE if header.at_start else Action.FASTSTART
+    # Telegram Desktop drops a stream without a length. Fix 1 writes the header again, with the length.
+    return Action.NONE if header.at_start and not no_length else Action.FASTSTART
 
 
 def describe_boxes(boxes: list[Box]) -> str:

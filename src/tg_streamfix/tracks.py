@@ -18,6 +18,11 @@ class Track(NamedTuple):
     chunk_groups: int  # table entries needed to say how many samples each chunk holds
     seek_points: int
     largest_seek_gap: int  # samples
+    id: int = 0  # ffprobe gives the same number for the track's stream
+
+    def length(self) -> float:
+        """Seconds, going by the timing table."""
+        return sum(count * duration for count, duration in self.timing) / self.timescale
 
     def sample_times(self) -> list[float]:
         """Time each sample is shown or played, in seconds from the start of the video."""
@@ -53,7 +58,7 @@ def read_tracks(path: Path, boxes: list[Box]) -> list[Track]:
         header = f.read(moov.size)
     try:
         [(_, body)] = children(header)
-        movie_timescale = read_timescale(dict(children(body))[b"mvhd"])
+        movie_timescale = read_after_dates(dict(children(body))[b"mvhd"])
         return [read_track(trak, movie_timescale) for kind, trak in children(body) if kind == b"trak"]
     except (KeyError, struct.error):
         raise StreamfixError("Not a valid MP4, or the file is incomplete (bad header).") from None
@@ -63,8 +68,12 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
     boxes = dict(children(trak))
     mdia = dict(children(boxes[b"mdia"]))
     stbl = dict(children(dict(children(mdia[b"minf"]))[b"stbl"]))
-    timescale = read_timescale(mdia[b"mdhd"])
+    timescale = read_after_dates(mdia[b"mdhd"])
+    if not timescale:
+        raise struct.error
     timing = table(stbl, b"stts", ">II")
+    if b"stsz" in stbl:
+        timing = fit_timing(timing, struct.unpack_from(">I", stbl[b"stsz"], 8)[0])
     offsets = table(stbl, b"ctts", ">Ii")
     chunks = table(stbl, b"stco", ">I") or table(stbl, b"co64", ">Q")
     chunk_groups = len(table(stbl, b"stsc", ">III"))
@@ -77,10 +86,26 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
         seek_points, largest_gap = samples, min(samples, 1)
     start, has_cuts = read_edits(dict(children(boxes.get(b"edts", b""))), timescale, movie_timescale)
     kind = mdia[b"hdlr"][8:12].decode("latin-1")
-    return Track(kind, timescale, timing, offsets, start, has_cuts, len(chunks), chunk_groups, seek_points, largest_gap)
+    number = read_after_dates(boxes[b"tkhd"])
+    return Track(
+        kind, timescale, timing, offsets, start, has_cuts, len(chunks), chunk_groups, seek_points, largest_gap, number
+    )
 
 
-def read_timescale(body: bytes) -> int:
+def fit_timing(timing: list[tuple[int, int]], samples: int) -> list[tuple[int, int]]:
+    """Some files time more or fewer samples than they hold. Do as FFmpeg: drop the extra, repeat the last length."""
+    fitted = []
+    for count, duration in timing:
+        if count := min(count, samples):
+            fitted.append((count, duration))
+            samples -= count
+    if fitted and samples:
+        fitted[-1] = (fitted[-1][0] + samples, fitted[-1][1])
+    return fitted
+
+
+def read_after_dates(body: bytes) -> int:
+    """The number after the two dates: the timescale in mvhd and mdhd, the track number in tkhd."""
     return struct.unpack_from(">I", body, 20 if body[:1] == b"\1" else 12)[0]
 
 

@@ -29,6 +29,7 @@ Command missing → `pip install -e .` in the repo. `notes` in the result → pa
 | `chunks`, `chunk_groups` close to `samples` | Poor grouping; regroup helps |
 | `seek_points`, `largest_seek_gap` of the `vide` track | Few seek points → phone keeps loading after a jump, even though the file plays from the start |
 | `has_cuts` | Edit list with cuts; the time check can't handle it |
+| Video `duration` 0 in ffprobe's own output | `mdhd` duration 0. Likely cause (tdesktop drops a stream with duration <= 0), not yet confirmed by a playback test. Tool reports `no_video_length` and runs Fix 1. Takes length from `stts`: report streams show 0, `--json` shows length |
 
 Box sizes inside the header, 1 MB or more:
 

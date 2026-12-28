@@ -26,7 +26,8 @@ TIMESCALE = bytes(12) + (1000).to_bytes(4)
 
 def read(tmp_path, *tables, mdhd=TIMESCALE, edits=b"", outer=box):
     media = [box(b"mdhd", mdhd), box(b"hdlr", bytes(8), b"vide")]
-    trak = outer(b"trak", edits, box(b"mdia", *media, box(b"minf", box(b"stbl", *tables))))
+    header = box(b"tkhd", bytes(12) + (1).to_bytes(4))
+    trak = outer(b"trak", header, edits, box(b"mdia", *media, box(b"minf", box(b"stbl", *tables))))
     moov = outer(b"moov", box(b"mvhd", bytes(12) + (100).to_bytes(4)), trak)
     path = tmp_path / "sample_a.mp4"
     path.write_bytes(moov)
@@ -43,6 +44,17 @@ def test_reads_tables(tmp_path):
     assert track.sample_times() == [0, 0.01, 0.02, 0.04, 0.06]
     summary = track.summary()
     assert (summary["samples"], summary["timing_entries"], summary["durations"]) == (5, 2, [10, 20])
+
+
+@pytest.mark.parametrize(
+    ("samples", "timing"),
+    [(7, [(2, 10), (5, 20)]), (4, [(2, 10), (2, 20)]), (2, [(2, 10)])],
+    ids=["too-few-timed", "too-many-timed", "whole-entry-extra"],
+)
+def test_times_only_the_samples_that_exist(tmp_path, samples, timing):
+    sizes = box(b"stsz", bytes(8), samples.to_bytes(4))
+    [track] = read(tmp_path, table(b"stts", ">II", (2, 10), (3, 20)), sizes)
+    assert track.timing == timing
 
 
 def test_reads_64_bit_tables(tmp_path):
@@ -87,6 +99,11 @@ def test_reads_boxes_with_64_bit_size(tmp_path):
 def test_rejects_cut_off_tables(tmp_path, stbl):
     with pytest.raises(StreamfixError, match="bad header"):
         read(tmp_path, stbl)
+
+
+def test_rejects_timescale_of_zero(tmp_path):
+    with pytest.raises(StreamfixError, match="bad header"):
+        read(tmp_path, table(b"stts", ">II", (2, 10)), mdhd=bytes(16))
 
 
 def test_rejects_missing_boxes(tmp_path):

@@ -2,10 +2,10 @@
 
 Fixes MP4 videos that won't stream in Telegram Desktop and ask for a full download instead.
 
-This usually happens because the video's header is too big, or sometimes because it is at the end of the file. tg-streamfix finds the cause and writes a fixed copy, without re-encoding unless you ask for it. Your original file is never changed.
+This usually happens because the video's header is too big, or sometimes because it is at the end of the file or gives no video length. tg-streamfix finds the cause and writes a fixed copy, without re-encoding unless you ask for it. Your original file is never changed.
 
 > [!NOTE]
-> Work in progress. Fix 3 only handles HEVC video with one AAC audio track so far.
+> Work in progress. Fix 3 only handles H.264 or HEVC video with one AAC audio track so far.
 
 ## What it does
 
@@ -77,7 +77,8 @@ Dropping takes one video at a time and uses no options. For options, use a termi
 
 | Problem | Fix |
 | --- | --- |
-| Header at the end | Fix 1 moves it to the start |
+| Header at the end | Fix 1 moves it to the start. If that leaves it too big, Fix 2 and 3 follow |
+| Header gives no video length (likely cause, not yet confirmed by a playback test) | Fix 1 writes the header again, with the length |
 | Header too big | Fix 2 regroups the video data so the header shrinks |
 | Still too big | Fix 3 also evens out the frame timing, moving no frame by more than 0.05 seconds |
 
@@ -100,8 +101,8 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 | `Header position may not be the cause` | Try the fixed copy. If it won't play either, the cause is something else |
 | `Audio sync near the end of the copy` | Play the end of the fixed copy and check that sound and picture match |
 | `Data tracks left out` | Extras such as timecode were not copied. Video, audio and subtitles are unaffected |
-| `Cannot rebuild safely` or `Could not fix without re-encoding` | Try `--30fps` |
-| `The fixed copy was rejected` | The copy failed a check and was not saved. Try `--30fps` if you haven't already |
+| `Cannot rebuild safely` or `Could not fix without re-encoding` | Try `--30fps`. It only helps videos above 30 fps |
+| `The fixed copy was rejected` | The copy failed a check and was not saved. If the video is above 30 fps, try `--30fps` if you haven't already |
 | `GPU encoding not available` | Update the Nvidia driver, or add `--cpu` (very slow) |
 | `already 30 fps or lower`, `no video track` or `bitrate of the video is unknown` | `--30fps` can't help with this video |
 | `still too big at 30 fps` | tg-streamfix can't fix this video |

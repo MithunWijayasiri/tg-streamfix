@@ -8,11 +8,11 @@ import pytest
 from tg_streamfix.boxes import read_boxes
 from tg_streamfix import cli, fixes
 from tg_streamfix.cli import FIXES, main
-from tg_streamfix.detect import Action, find_header
+from tg_streamfix.detect import Action, find_header, read_video
 from tg_streamfix.errors import StreamfixError
 from tg_streamfix.fixes import interleave
 from tg_streamfix.report import Report
-from tg_streamfix.tools import GPAC_FOLDER
+from tg_streamfix.tools import GPAC_FOLDER, MISSING
 from tg_streamfix.tracks import read_tracks
 
 
@@ -148,6 +148,22 @@ def test_json(monkeypatch, tmp_path, capsys):
     assert "private title" not in captured.out
 
 
+@needs_ffmpeg
+def test_json_keeps_why_fix_2_failed(monkeypatch, tmp_path, capsys):
+    def fail(*unused):
+        raise StreamfixError("Regrouping failed.")
+
+    path = make_video(tmp_path)
+    monkeypatch.setattr(cli, "find", lambda tool: tool)
+    monkeypatch.setattr(cli, "regroup", fail)
+    steps = [("Fix 2", "regroup", fail), ("Fix 3", "stand-in", fixes.faststart)]
+    monkeypatch.setitem(FIXES, Action.FASTSTART, steps)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["fix"] == "Fix 3"
+    assert "Regrouping failed." in result["notes"]
+
+
 def test_json_failure(monkeypatch, tmp_path, capsys, reports):
     assert run(monkeypatch, tmp_path / "sample_a.mp4", "--json") == 1
     captured = capsys.readouterr()
@@ -251,6 +267,228 @@ def test_fix_3(monkeypatch, tmp_path, tmp_path_factory, capsys):
     assert len(after.timing) <= 2  # the last frame may differ
     assert after.seek_points == before.seek_points > 1
     assert path.read_bytes() == original
+
+
+def make_h264_video(folder):
+    """H.264 with B-frames, durations of 1500 and 1501 ticks, and a gap of a few milliseconds in the audio."""
+    even, path = folder / "even.mp4", folder / NAME
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60000/1001:duration=5"]
+        + ["-f", "lavfi", "-i", "sine=sample_rate=48000:duration=5", "-c:v", "libx264", "-preset", "veryfast"]
+        + ["-x264-params", "keyint=30:bframes=3:open-gop=1", "-c:a", "aac", str(even)],
+        check=True,
+    )
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(even), "-c", "copy", "-video_track_timescale", "90000"]
+        + ["-bsf:v", r"setts=pts=PTS+mod(N\,2):dts=DTS+mod(N\,2)"]
+        # everything from the 100th audio packet on is 134 samples later
+        + ["-bsf:a", r"setts=pts=PTS+gte(N\,100)*134:dts=DTS+gte(N\,100)*134", str(path)],
+        check=True,
+    )
+    even.unlink()
+    return path
+
+
+def remove_video_length(path):
+    """Make the header give the video no length and time two samples too few, as seen in real files."""
+    data = bytearray(path.read_bytes())
+    mdhd, stts = data.find(b"mdhd"), data.find(b"stts")  # the video track comes first
+    assert data[mdhd + 4] == 0  # 32-bit fields
+    data[mdhd + 20 : mdhd + 24] = bytes(4)
+    entries, short = int.from_bytes(data[stts + 8 : stts + 12]), 2
+    size, before = int.from_bytes(data[stts - 4 : stts]), entries
+    while short:
+        last = stts + 12 + (entries - 1) * 8
+        count = int.from_bytes(data[last : last + 4])
+        taken = min(count, short)
+        data[last : last + 4] = (count - taken).to_bytes(4)
+        short -= taken
+        entries -= count == taken
+    data[stts + 8 : stts + 12] = entries.to_bytes(4)
+    if removed := (before - entries) * 8:  # MP4Box rejects leftover bytes, so shrink every box around them
+        assert data.find(b"moov") > data.find(b"mdat")  # or the chunk offsets would move too
+        for kind in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stts"):
+            at = data.find(kind) - 4  # the first of each is the video track's
+            data[at : at + 4] = (int.from_bytes(data[at : at + 4]) - removed).to_bytes(4)
+        del data[stts - 4 + size - removed : stts - 4 + size]
+    path.write_bytes(data)
+
+
+def move_header_to_start(path, target):
+    """Move the header in front of the video data as it is."""
+    data = path.read_bytes()
+    boxes = {b.type: b for b in read_boxes(path)}
+    moov, mdat = boxes["moov"], boxes["mdat"]
+    header = bytearray(data[moov.offset : moov.offset + moov.size])
+    at = header.find(b"stco")
+    while at != -1:  # the video data moves back by the size of the header
+        for i in range(int.from_bytes(header[at + 8 : at + 12])):
+            entry = slice(at + 12 + i * 4, at + 16 + i * 4)
+            header[entry] = (int.from_bytes(header[entry]) + moov.size).to_bytes(4)
+        at = header.find(b"stco", at + 4)
+    end = moov.offset + moov.size
+    target.write_bytes(data[: mdat.offset] + header + data[mdat.offset : moov.offset] + data[end:])
+
+
+def packet_hashes(path):
+    command = ["ffmpeg", "-v", "error", "-i", str(path), "-map", "0:v", "-map", "0:a", "-c", "copy"]
+    command += ["-f", "streamhash", "-hash", "md5", "-"]
+    out = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return [line for line in out.splitlines() if not line.startswith("#")]  # the header names the timescale
+
+
+def read_track(path, kind):
+    return next(t for t in read_tracks(path, read_boxes(path)) if t.kind == kind)
+
+
+@needs_ffmpeg
+@needs_mp4box
+@pytest.mark.parametrize("length", [True, False], ids=["healthy", "no-video-length"])
+def test_fix_3_on_h264(monkeypatch, tmp_path, tmp_path_factory, capsys, length):
+    path = make_h264_video(tmp_path)
+    regrouped = tmp_path_factory.mktemp("regrouped") / "out.mp4"
+    interleave(path, regrouped, Report(path))
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", header_size(regrouped))
+    if not length:
+        remove_video_length(path)
+    original = path.read_bytes()
+    assert run(monkeypatch, path) == 0, capsys.readouterr().err
+    out = capsys.readouterr().out
+    assert ("regroup... 0.0 MB, still too big" if length else "regroup... failed\n           Regrouping failed") in out
+    assert "Fix 3      retime... 0.0 MB, OK" in out
+
+    fixed = tmp_path / f"{path.stem}_fixed.mp4"
+    before, after = read_track(path, "vide"), read_track(fixed, "vide")
+    assert after.seek_points == before.seek_points > 1
+    assert len(after.timing) < len(before.timing)
+    for kind in ("vide", "soun"):
+        times = read_track(path, kind).sample_times()
+        assert read_track(fixed, kind).sample_times() == pytest.approx(times, abs=0.02)
+    assert packet_hashes(fixed) == packet_hashes(path)
+    assert path.read_bytes() == original
+
+
+@needs_ffmpeg
+def test_video_without_length(monkeypatch, tmp_path, capsys):
+    path = make_h264_video(tmp_path)
+    remove_video_length(path)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["cause"], result["fix"]) == ("no_video_length", "Fix 1")
+    assert float(result["streams"][0]["duration"]) == pytest.approx(5, abs=0.1)
+    assert result["notes"] == []
+
+
+@needs_ffmpeg
+def test_video_without_length_and_header_at_start(monkeypatch, tmp_path, tmp_path_factory, capsys):
+    path = make_h264_video(tmp_path)
+    remove_video_length(path)
+    # FFmpeg would write the length again, so move the header without it.
+    moved = tmp_path_factory.mktemp("moved") / NAME
+    move_header_to_start(path, moved)
+    assert find_header(read_boxes(moved)).at_start
+    assert run(monkeypatch, moved, "--check") == 0
+    out = capsys.readouterr().out
+    assert "at start" in out
+    assert "Result     The header gives no video length. Run again without --check" in out
+    assert run(monkeypatch, moved) == 0
+    out = capsys.readouterr().out
+    assert "the header gives no video length\n" in out
+    assert "Fix 1      move header to start... 0.0 MB, OK" in out
+    assert "Header position" not in out
+    assert not read_video(moved.with_name(f"{moved.stem}_fixed.mp4"), Report(moved)).no_length
+
+
+@needs_ffmpeg
+def test_rejects_copy_without_video_length(tmp_path):
+    path = make_h264_video(tmp_path)
+    source = read_video(path, Report(path))
+    copy = tmp_path / "out.mp4"
+    fixes.faststart(source, copy, Report(path))
+    data = bytearray(copy.read_bytes())
+    at = data.find(b"mdhd")
+    data[at + 20 : at + 24] = bytes(4)
+    copy.write_bytes(data)
+    with pytest.raises(StreamfixError, match="no length"):
+        fixes.verify(source, copy, Report(path))
+
+
+@needs_ffmpeg
+def test_no_mp4box(monkeypatch, tmp_path, capsys):
+    def find(tool):
+        raise StreamfixError(MISSING[tool])
+
+    path = make_video(tmp_path)
+    monkeypatch.setattr(cli, "find", find)
+    assert run(monkeypatch, path) == 0  # Fix 1 doesn't need it
+    capsys.readouterr()
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", 100)
+    assert run(monkeypatch, path) == 1
+    captured = capsys.readouterr()
+    assert "MP4Box not found" in captured.err
+    assert "Fix 2" not in captured.out
+
+
+@needs_ffmpeg
+@needs_mp4box
+@pytest.mark.parametrize(
+    "encoder",
+    [["libx264", "-x264-params", "bframes=3"], ["libx265", "-x265-params", "log-level=error:bframes=3"]],
+    ids=["h264", "hevc"],
+)
+def test_retime_across_half_frame_gaps(tmp_path, encoder):
+    path = tmp_path / "sample_a.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x72:rate=60:duration=8"]
+        + ["-f", "lavfi", "-i", "sine=duration=8"]
+        # frames of 1500 ticks, and every 100th one half a frame longer
+        + ["-vf", r"settb=1/90000,setpts=N*1500+floor(N/100)*750", "-fps_mode", "passthrough"]
+        + ["-enc_time_base:v", "1/90000", "-video_track_timescale", "90000", "-preset", "veryfast"]
+        + ["-c:v", *encoder, "-c:a", "aac", str(path)],
+        check=True,
+    )
+    source = read_video(path, Report(path))
+    target = tmp_path / "out.mp4"
+    fixes.retime(source, target, Report(path))
+    fixes.verify_timing(source, fixes.verify(source, target, Report(path)), Report(path))
+    times = read_track(target, "vide").sample_times()
+    assert len(set(times)) == len(times) == 480
+
+
+@needs_ffmpeg
+@needs_mp4box
+@pytest.mark.parametrize("rate", ["60000/1001", "49/2"])
+def test_retime_with_a_start_between_ticks_of_the_copy(tmp_path, rate):
+    path = tmp_path / "sample_a.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=64x64:rate={rate}:duration=5"]
+        + ["-f", "lavfi", "-i", "sine=duration=5", "-c:v", "libx264", "-preset", "veryfast", "-bf", "1"]
+        + ["-video_track_timescale", "90000", "-c:a", "aac", str(path)],
+        check=True,
+    )
+    target = tmp_path / "out.mp4"
+    fixes.retime(read_video(path, Report(path)), target, Report(path))
+    copy = read_track(target, "vide")
+    assert len(copy.timing) <= 2  # the last frame may differ
+    assert copy.sample_times() == pytest.approx(read_track(path, "vide").sample_times(), abs=0.001)
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_fix_1_goes_on_when_its_copy_is_too_big(monkeypatch, tmp_path, tmp_path_factory, capsys):
+    path = make_video(tmp_path)
+    moved = tmp_path_factory.mktemp("moved") / "out.mp4"
+    regrouped = moved.with_name("regrouped.mp4")
+    fixes.faststart(read_video(path, Report(path)), moved, Report(path))
+    interleave(path, regrouped, Report(path))
+    limit = header_size(moved)
+    assert header_size(regrouped) < limit
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", limit)
+    monkeypatch.setattr(cli, "decide", lambda *args: Action.FASTSTART)
+    assert run(monkeypatch, path) == 0
+    out = capsys.readouterr().out
+    assert "Fix 1      move header to start... 0.0 MB, still too big\nFix 2      regroup... 0.0 MB, OK" in out
+    assert "Header position" not in out
 
 
 @needs_ffmpeg

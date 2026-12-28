@@ -25,11 +25,14 @@ from .fixes import (
     verify_timing,
 )
 from .report import Report
+from .tools import find
 
 # Tried in order until the header is small enough.
+REGROUPING = [("Fix 2", "regroup", regroup), ("Fix 3", "retime", retime)]
+# Moving the header can make it bigger, so Fix 1 goes on to the others when its copy is too big.
 FIXES = {
-    Action.FASTSTART: [("Fix 1", "move header to start", faststart)],
-    Action.REGROUP: [("Fix 2", "regroup", regroup), ("Fix 3", "retime", retime)],
+    Action.FASTSTART: [("Fix 1", "move header to start", faststart), *REGROUPING],
+    Action.REGROUP: REGROUPING,
 }
 
 CAUSES = {Action.FASTSTART: "header_at_end", Action.REGROUP: "header_too_big"}
@@ -57,7 +60,7 @@ def save_report(report: Report, result: dict, file=None) -> None:
 
 
 def note(result: dict, label: str, text: str) -> None:
-    """A warning after a fix, printed and kept for --json."""
+    """A warning, printed and kept for --json."""
     result["notes"].append(text)
     line(label, text, YELLOW)
 
@@ -76,8 +79,12 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
     line("Checking", f"header {mb(header.size)}, {position} (limit {HEADER_LIMIT // 1024 // 1024} MB)")
     line("", describe_streams(video.streams))
 
-    action = decide(header)
-    result["cause"] = CAUSES.get(action)
+    if video.no_length:
+        line("", "the header gives no video length")
+
+    action = decide(header, video.no_length)
+    # A header too big still wins.
+    result["cause"] = "no_video_length" if video.no_length and action is Action.FASTSTART else CAUSES.get(action)
     if args.fps30:
         apply = reencode_cpu if args.cpu else reencode_gpu
         fix(video, [("30 fps", "re-encode, this can take long", apply)], report, result)
@@ -88,7 +95,7 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
         save_report(report, result)
     elif args.check:
         print()
-        problem = "is too big" if header.too_big else "is at the end"
+        problem = "is too big" if header.too_big else "gives no video length" if video.no_length else "is at the end"
         line("Result", f"The header {problem}. Run again without --check to fix it.", YELLOW)
     else:
         fix(video, FIXES[action], report, result)
@@ -97,6 +104,8 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
 def fix(video: Video, steps: list, report: Report, result: dict) -> None:
     for label, description, apply in steps:
         reencoded = apply in (reencode_gpu, reencode_cpu)
+        if apply in (regroup, retime):
+            find("MP4Box")  # a missing tool is not a failed fix: stop with how to install it
         line(label, f"{description}... ", end="")
         try:
             # Beside the original, so the final move stays on one drive.
@@ -112,7 +121,13 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
                     verify_timing(video, copy, report)
                 if not copy.header.too_big:
                     saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_fixed"))
-        except (StreamfixError, OSError):
+        except (StreamfixError, OSError) as error:
+            # MP4Box can't read a header that times too few samples. FFmpeg can, so Fix 3 still gets its turn.
+            if apply is regroup and isinstance(error, StreamfixError):
+                print("failed")
+                note(result, "", str(error))
+                report.add(f"{label} failed: {error}")
+                continue
             print("failed\n")
             raise
         if not copy.header.too_big:
@@ -129,7 +144,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
     line("Saved", saved.name, GREEN)
     if dropped := count_other_tracks(video.streams) - count_other_tracks(copy.streams):
         note(result, "Note", f"Data tracks left out, such as timecode: {dropped}")
-    if apply is faststart:
+    if apply is faststart and not video.no_length:
         note(result, "Note", "Header position may not be the cause. If the copy won't play either, it is something else.")
     if apply is retime:
         note(result, "Check", "Audio sync near the end of the copy.")
