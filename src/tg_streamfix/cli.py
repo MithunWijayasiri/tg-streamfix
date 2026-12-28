@@ -1,50 +1,108 @@
 import argparse
+import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .boxes import read_boxes
-from .detect import HEADER_LIMIT, Action, decide, describe_streams, find_header, read_streams
+from .detect import HEADER_LIMIT, Action, decide, describe_boxes, describe_streams, find_header, read_streams
 from .errors import StreamfixError
+from .fixes import count_other_tracks, faststart, free_output_path, regroup, verify
+from .report import Report
 
-RESULTS = {
-    Action.NONE: ("Result", "No known issue found."),
-    Action.FASTSTART: ("Needs", "Fix 1, move header to start"),
-    Action.REGROUP: ("Needs", "Fix 2, regroup (then Fix 3, rebuild, if still too big)"),
+FIXES = {
+    Action.FASTSTART: ("Fix 1", "move header to start", faststart),
+    Action.REGROUP: ("Fix 2", "regroup", regroup),
 }
 
+GREY, GREEN, YELLOW, RED = 90, 92, 93, 91
 
-def line(label: str, text: str, file=None) -> None:
-    print(f"{label:<11}{text}", file=file)
+
+def paint(text: str, color: int | None, file) -> str:
+    return f"\033[{color}m{text}\033[0m" if color and file.isatty() else text
+
+
+def line(label: str, text: str, color: int | None = None, file=None, end: str = "\n") -> None:
+    file = file or sys.stdout
+    print(paint(f"{label:<11}", GREY, file) + paint(text, color, file), file=file, end=end, flush=True)
 
 
 def mb(size: int) -> str:
     return f"{size / 1024 / 1024:.1f} MB"
 
 
-def check(path: Path) -> None:
-    if not path.is_file():
+def process(video: Path, report: Report) -> None:
+    if not video.is_file():
         raise StreamfixError("File not found.")
-    if path.suffix.lower() != ".mp4":
+    if video.suffix.lower() != ".mp4":
         raise StreamfixError("Unsupported file type. Only MP4 is handled for now.")
-    header = find_header(read_boxes(path))
-    streams = read_streams(path)
+    boxes = read_boxes(video)
+    report.add(describe_boxes(boxes))
+    header = find_header(boxes)
+    streams = read_streams(video, report)
 
     position = "at start" if header.at_start else "at end"
     line("Checking", f"header {mb(header.size)}, {position} (limit {HEADER_LIMIT // 1024 // 1024} MB)")
     line("", describe_streams(streams))
-    line(*RESULTS[decide(header)])
+
+    action = decide(header)
+    if action is Action.NONE:
+        print()
+        line("Result", "No known issue found.", GREEN)
+        report.add("No known issue found.")
+        line("Report", report.save())
+    else:
+        fix(video, streams, action, report)
+
+
+def fix(video: Path, streams: list[dict], action: Action, report: Report) -> None:
+    label, description, apply = FIXES[action]
+    line(label, f"{description}... ", end="")
+    try:
+        # Beside the original, so the final move stays on one drive.
+        with TemporaryDirectory(dir=video.parent, prefix="tg-streamfix-") as folder:
+            target = Path(folder, "out.mp4")
+            apply(video, target, report)
+            header, new_streams = verify(streams, target, report)
+            if not header.too_big:
+                saved = target.rename(free_output_path(video))
+    except (StreamfixError, OSError):
+        print("failed\n")
+        raise
+    if header.too_big:
+        print(f"{mb(header.size)}, still too big\n")
+        raise StreamfixError("The header is still too big. No other fix is available yet.")
+    print(f"{mb(header.size)}, OK\n")
+
+    line("Saved", saved.name, GREEN)
+    if dropped := count_other_tracks(streams) - count_other_tracks(new_streams):
+        line("Note", f"Data tracks left out, such as timecode: {dropped}", YELLOW)
+    if action is Action.FASTSTART:
+        line("Note", "Header position may not be the cause. If the copy won't play either, it is something else.", YELLOW)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
         prog="tg-streamfix",
-        description="Find out why an MP4 won't stream in Telegram Desktop.",
+        description="Fix an MP4 that won't stream in Telegram Desktop. The original is never changed.",
     )
-    parser.add_argument("video", type=Path, help="the MP4 file to check")
+    parser.add_argument("video", type=Path, help="the MP4 file to fix")
     args = parser.parse_args()
+
+    if os.name == "nt" and sys.stdout.isatty():
+        os.system("")  # turns on colour support in the older Windows console
+    # File names may not fit the output's encoding. Line buffering keeps stdout and stderr in order.
+    sys.stdout.reconfigure(errors="replace", line_buffering=True)
+    sys.stderr.reconfigure(errors="replace")
+
+    video = args.video.absolute()
+    report = Report(video)
     try:
-        check(args.video)
+        process(video, report)
     except (StreamfixError, OSError) as error:
-        line("Failed", str(error), file=sys.stderr)
+        line("Failed", str(error), RED, file=sys.stderr)
+        # An OSError's full text holds the path in an escaped form the report can't filter.
+        report.add(f"Failed: {error.strerror if isinstance(error, OSError) else error}")
+        line("Report", report.save(), file=sys.stderr)
         return 1
     return 0

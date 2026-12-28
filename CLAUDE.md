@@ -1,6 +1,6 @@
 # tg-streamfix
 
-Python CLI. Finds why an MP4 won't stream in Telegram Desktop; fixes will follow. FFmpeg and MP4Box do the video work.
+Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed copy. FFmpeg and MP4Box do the video work. Fix 1 (faststart) and Fix 2 (regroup) are built; Fix 3 (rebuild) is not.
 
 ## Commands
 
@@ -14,6 +14,9 @@ tg-streamfix sample_a.mp4
 
 - `src/tg_streamfix/boxes.py`: top-level MP4 box reader
 - `src/tg_streamfix/detect.py`: ffprobe reading, decision rules, `HEADER_LIMIT`
+- `src/tg_streamfix/fixes.py`: Fix 1, Fix 2, checks on the fixed copy, output names
+- `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box
+- `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
 - `src/tg_streamfix/cli.py`: arguments, terminal output
 - `src/tg_streamfix/errors.py`: `StreamfixError`, message shown to user as is, exit code 1
 
@@ -23,7 +26,7 @@ tg-streamfix sample_a.mp4
 - Standard library only at runtime.
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.
 - Header position and size decide the fix. Don't guess from codec or frame rate.
-- `HEADER_LIMIT` is 7 MiB: Telegram Desktop accepts a header when at most 1 MiB of what it reads on opening lies past the first 8 MiB of the file (`ComputeIsGoodHeader` in tdesktop `media_streaming_reader.cpp`). Largest header confirmed playing is 6.1 MB.
+- `HEADER_LIMIT` is 7 MiB: for files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule. The margin covers the few parts read besides the header. Largest header confirmed playing is 6.1 MB.
 - Tests generate small files; never depend on real videos.
 
 ## Full-size sample videos
