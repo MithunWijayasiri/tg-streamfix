@@ -7,6 +7,7 @@ import shutil
 import signal
 import sys
 import time
+import traceback
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import mkdtemp
@@ -264,7 +265,8 @@ def run(argv: list[str]) -> int:
     """Handle the video or folder named in `argv` along with the options."""
     args = parse(argv)
     path = args.video.absolute()
-    if not path.is_dir():
+    # Not Path.is_dir(): before Python 3.14 it can raise, for example without access, and --json would print nothing.
+    if not os.path.isdir(path):
         return run_one(path, args, empty_result(), indent=1)
 
     # Imported here: it needs Windows.
@@ -276,7 +278,11 @@ def run(argv: list[str]) -> int:
         if not args.json:
             line("Video", f"{video.name} ({number} of {len(videos)})")
         entry = Entry(str(video), result={"video": str(video)} | empty_result())
-        run_one(video, args, entry.result, indent=None)
+        try:
+            run_one(video, args, entry.result, indent=None)
+        except Exception as error:  # the other videos still get their turn, as in the window
+            traceback.print_exc()
+            entry.result["error"] = repr(error)
         entry.close()
         entries.append(entry)
         if not args.json:

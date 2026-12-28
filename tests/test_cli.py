@@ -253,6 +253,32 @@ def test_json_crash(monkeypatch, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["error"] == "ZeroDivisionError('boom')"
 
 
+def test_json_without_access(monkeypatch, tmp_path, capsys):
+    def denied(path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "is_dir", denied)  # as before Python 3.14
+    assert run(monkeypatch, tmp_path / "sample_a.mp4", "--json") == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "denied"
+
+
+def test_crash_does_not_stop_the_folder(monkeypatch, tmp_path, capsys):
+    def crash(path, *unused):
+        if path.name == "sample_a.mp4":
+            raise ZeroDivisionError("boom")
+
+    for name in ("sample_a.mp4", "sample_b.mp4"):
+        (tmp_path / name).touch()
+    monkeypatch.setattr(cli, "process", crash)
+    assert run(monkeypatch, tmp_path) == 1
+    captured = capsys.readouterr()
+    assert "Done       1 already fine, 1 failed" in captured.out
+    assert "ZeroDivisionError: boom" in captured.err
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    results = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    assert [result["error"] for result in results] == ["ZeroDivisionError('boom')", None]
+
+
 @needs_ffmpeg
 def test_fix_1(monkeypatch, tmp_path, capsys, reports):
     path = make_video(tmp_path)
