@@ -1,8 +1,10 @@
 import argparse
+import ctypes
 import io
 import json
 import os
 import sys
+import traceback
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -147,7 +149,33 @@ def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
     return 0
 
 
+def own_window() -> bool:
+    """Whether the console window closes when the exe ends, as after dropping a video on it."""
+    # stdin is None when a script starts the exe with it closed.
+    if not (getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    kernel32 = ctypes.windll.kernel32
+    # A CREATE_NO_WINDOW console passes isatty() but has no window, so nobody could press Enter.
+    if not kernel32.GetConsoleWindow():
+        return False
+    processes = (ctypes.c_uint32 * 3)()
+    # 2 = only the exe itself: a PyInstaller onefile exe is a bootloader plus the app. A terminal adds its shell.
+    return kernel32.GetConsoleProcessList(processes, len(processes)) == 2
+
+
 def main() -> int:
+    if not own_window():
+        return run()
+    try:
+        return run()
+    except Exception:
+        traceback.print_exc()  # now, or the window closes before it can be read
+        return 1
+    finally:
+        input("\nPress Enter to close.")
+
+
+def run() -> int:
     parser = argparse.ArgumentParser(
         prog="tg-streamfix",
         description="Fix an MP4 that won't stream in Telegram Desktop. The original is never changed.",

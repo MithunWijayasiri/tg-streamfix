@@ -1,11 +1,12 @@
 import json
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
 from tg_streamfix.boxes import read_boxes
-from tg_streamfix import fixes
+from tg_streamfix import cli, fixes
 from tg_streamfix.cli import FIXES, main
 from tg_streamfix.detect import Action, find_header
 from tg_streamfix.errors import StreamfixError
@@ -47,6 +48,63 @@ def make_video(folder, *flags):
 
 def header_size(path) -> int:
     return find_header(read_boxes(path)).size
+
+
+@pytest.mark.parametrize(
+    ("frozen", "terminal", "window", "processes", "waits"),
+    [
+        (True, True, 1, 2, True),
+        (True, True, 1, 3, False),
+        (True, True, 1, 0, False),
+        (True, True, 0, 2, False),
+        (True, False, 1, 2, False),
+        (False, True, 1, 2, False),
+    ],
+    ids=["own-window", "from-terminal", "no-console", "hidden-console", "piped", "not-the-exe"],
+)
+def test_own_window(monkeypatch, frozen, terminal, window, processes, waits):
+    stream = SimpleNamespace(isatty=lambda: terminal)
+    kernel32 = SimpleNamespace(GetConsoleWindow=lambda: window, GetConsoleProcessList=lambda *args: processes)
+    monkeypatch.setattr("sys.frozen", frozen, raising=False)
+    monkeypatch.setattr("sys.stdin", stream)
+    monkeypatch.setattr("sys.stdout", stream)
+    monkeypatch.setattr(cli.ctypes, "windll", SimpleNamespace(kernel32=kernel32), raising=False)
+    assert cli.own_window() is waits
+
+
+def test_closed_stdin_is_not_own_window(monkeypatch):
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.stdin", None)
+    assert cli.own_window() is False
+
+
+@pytest.mark.parametrize(
+    ("args", "error", "code", "message"),
+    [
+        ([], None, 2, "required: video"),
+        (["sample_a.mp4"], None, 1, "File not found."),
+        (["sample_a.mp4"], RuntimeError("boom"), 1, "RuntimeError: boom"),
+    ],
+    ids=["no-video", "failure", "crash"],
+)
+def test_own_window_waits(monkeypatch, capsys, args, error, code, message):
+    def crash(*unused):
+        raise error
+
+    seen = []
+    monkeypatch.setattr(cli, "own_window", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: seen.append((prompt, capsys.readouterr().err)))
+    monkeypatch.setattr("sys.argv", ["tg-streamfix", *args])
+    if error:
+        monkeypatch.setattr(cli, "handle", crash)
+    try:
+        result = main()
+    except SystemExit as stop:
+        result = stop.code
+    [(prompt, err)] = seen
+    assert result == code
+    assert "Press Enter to close." in prompt
+    assert message in err
 
 
 @needs_ffmpeg
