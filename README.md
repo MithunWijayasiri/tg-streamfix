@@ -7,6 +7,8 @@ This usually happens because the video's header is too big, or sometimes because
 > [!NOTE]
 > Work in progress. Fix 3 only handles H.264 or HEVC video with one AAC audio track so far.
 
+![The tg-streamfix window fixing three videos one after another](assets/preview.gif)
+
 ## What it does
 
 Telegram Desktop can play a video while it downloads, but gives up if the MP4's header (its index of the video) is too big. tg-streamfix checks the header, applies the lightest fix that works and saves the result as a new file.
