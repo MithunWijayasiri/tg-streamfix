@@ -50,7 +50,7 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
   - The margin covers the few parts read besides the header.
   - Largest header confirmed playing: 6.98 MiB (fixed `sample_b.mp4`).
 - Fix 1 can grow the header (FFmpeg may store audio packets one by one) → goes on to Fix 2 and 3 if too big.
-- Fix 3 takes one H.264 or HEVC video and one AAC audio track.
+- Fix 3 takes one H.264 or HEVC video and one AAC or Opus audio track.
 
 ### Missing video length
 
@@ -63,10 +63,12 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
 - Fix 3, audio: evened out only if its `stts` has over 32,768 entries (`AUDIO_TIMING_LIMIT`, 256 KB).
   - Always evening out → packets a bit closer than 1024 samples drift: 0.095 s on a real 91-minute file with 1,338 entries → copy rejected.
   - Never evening out → adds 1.2 MB to a real file with 163,272 entries.
+  - Opus never evened out: its packets have no fixed length.
 - Fix 3, video: rounds PTS-DTS, except near half a frame → rounds PTS itself. Rounding everything from PTS put thousands of `sample_c.mp4` frames at the same time.
 - A copy with more shared display times than the source is rejected.
 - `stts` can time more or fewer samples than `stsz` holds → `stsz` is right. MP4Box can't open a file with fewer → Fix 2 fails, Fix 3 (FFmpeg first) still runs.
-- `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`, it changes playback speed.
+- `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`: FFmpeg 7.1 only relabels timestamps, which changes playback speed, newer versions convert them.
+- `setts` gives whole source ticks → source ticks longer than the copy's (1/16000 s for 59.94 fps) leave frame lengths uneven: 235,740 entries on a real file. Fix 3 first copies such a file to the finer timescale → 2 entries.
 
 ### Seek points
 

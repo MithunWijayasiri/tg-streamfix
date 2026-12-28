@@ -77,8 +77,8 @@ def test_rejects_changed_timing(tmp_path, changed, message):
     [
         ([VIDEO, AUDIO, AUDIO], "exactly one video and one audio"),
         ([VIDEO], "exactly one video and one audio"),
-        ([VIDEO | {"codec_name": "av1"}, AUDIO], "only H.264 or HEVC video with AAC"),
-        ([VIDEO, AUDIO | {"codec_name": "opus"}], "only H.264 or HEVC video with AAC"),
+        ([VIDEO | {"codec_name": "av1"}, AUDIO], "only H.264 or HEVC video with AAC or Opus"),
+        ([VIDEO, AUDIO | {"codec_name": "mp3"}], "only H.264 or HEVC video with AAC or Opus"),
     ],
 )
 def test_retime_refuses_untested_videos(tmp_path, streams, message):

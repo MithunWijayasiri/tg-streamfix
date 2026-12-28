@@ -562,6 +562,27 @@ def make_video_with_audio_times(folder, times):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(even), "-c", "copy", "-bsf:a", f"setts=ts={times}", str(path)], check=True
     )
+@needs_ffmpeg
+@needs_mp4box
+def test_retime_with_opus_and_ticks_longer_than_the_copys(tmp_path):
+    path = tmp_path / "sample_a.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60000/1001:duration=5"]
+        + ["-f", "lavfi", "-i", "sine=duration=5", "-c:v", "libx264", "-preset", "veryfast"]
+        + ["-video_track_timescale", "16000", "-c:a", "libopus", str(path)],
+        check=True,
+    )
+    source = read_video(path, Report(path))
+    assert len(read_track(path, "vide").timing) > 10
+    target = tmp_path / "out.mp4"
+    fixes.retime(source, target, Report(path))
+    copy = fixes.verify(source, target, Report(path))
+    fixes.verify_seek_points(source, copy)
+    fixes.verify_timing(source, copy, Report(path))
+    assert len(read_track(target, "vide").timing) <= 2  # the last frame may differ
+    assert read_track(target, "soun").sample_times() == read_track(path, "soun").sample_times()
+
+
     return path
 
 
