@@ -66,6 +66,8 @@ A folder adds every MP4 directly in it. Subfolders are skipped, and so are files
 
 Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed or was cancelled, the window closes after 5 seconds. With `--check`, it also stays open if a problem was found. Press any key to keep it open.
 
+To copy text such as an error, select it with the mouse and press Enter. While text is selected, the page stands still, but the fix goes on.
+
 The exe window uses no options unless you start it with some, for example from a shortcut with `--30fps` added to its target. They then apply to every video in that window.
 
 ### Terminal

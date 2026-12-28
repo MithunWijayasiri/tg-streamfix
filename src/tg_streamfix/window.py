@@ -112,15 +112,22 @@ def read_console() -> Iterator[str]:
     """What is typed or dropped, as it arrives."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     console = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
-    # Ctrl+C still works, but keys arrive without Enter and are not shown. Also turns off selecting text with the mouse:
-    # one click would freeze the window, and with it the fix.
-    kernel32.SetConsoleMode(console, 0x0001 | 0x0080)  # ENABLE_PROCESSED_INPUT, ENABLE_EXTENDED_FLAGS
+    # Ctrl+C still works, but keys arrive without Enter and are not shown. The mouse selects text.
+    # ENABLE_PROCESSED_INPUT, ENABLE_QUICK_EDIT_MODE, ENABLE_EXTENDED_FLAGS
+    kernel32.SetConsoleMode(console, 0x0001 | 0x0040 | 0x0080)
     text, count = ctypes.create_unicode_buffer(1024), ctypes.c_uint32()
     while True:
         if kernel32.ReadConsoleW(console, text, 1024, ctypes.byref(count), None):
             yield ctypes.wstring_at(text, count.value)
         elif (error := ctypes.get_last_error()) != 995:  # ERROR_OPERATION_ABORTED: Ctrl+C
             raise ctypes.WinError(error)
+
+
+def selecting() -> bool:
+    """Whether text is being selected in the console."""
+    info = (ctypes.c_uint32 * 4)()  # CONSOLE_SELECTION_INFO, which starts with the flags
+    ctypes.windll.kernel32.GetConsoleSelectionInfo(info)
+    return bool(info[0] & 1)  # CONSOLE_SELECTION_IN_PROGRESS
 
 
 def char_width(char: str) -> int:
@@ -199,6 +206,8 @@ class Window(tools.Screen):
             close_at = time.monotonic() + CLOSE_AFTER
         try:
             while not any(entry.state is State.WAITING for entry in self.queue):
+                if selecting():
+                    self.hold = True
                 if self.hold or self.typed:
                     close_at = None
                 left = None if close_at is None else math.ceil(close_at - time.monotonic())
@@ -278,6 +287,9 @@ class Window(tools.Screen):
 
     def draw(self) -> None:
         with self.lock:
+            # Windows holds back output until the selection ends, and with it the fix.
+            if selecting():
+                return
             size = shutil.get_terminal_size()
             lines = self.page(size.columns - 1, size.lines)  # a full last column could wrap
             if self.closed or (size, lines) == self.shown:
@@ -330,7 +342,7 @@ class Window(tools.Screen):
                 keep = "Press any key or drag in a video to keep the window open."
                 lines.append([(f" Closing in {self.countdown}... ", PLAIN), (keep, GREY)])
             else:
-                lines.append([(" Drag in more videos, or close the window.", GREY)])
+                lines.append([(" Drag in more videos, or close the window. To copy text, select it and press Enter.", GREY)])
         # The console passes on only the first path, so the others can't be reported as missing.
         hint = " Windows 10 takes only the first of several dragged together. Drag in their folder instead."
         lines.append([(hint, GREY)])

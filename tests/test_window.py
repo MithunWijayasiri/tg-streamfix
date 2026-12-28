@@ -105,6 +105,18 @@ def test_shows_the_version():
     assert f"tg-streamfix · v{version}" in text_of(Window(lambda video, result: None))
 
 
+def test_selecting_text_pauses_the_page_and_keeps_the_window_open(monkeypatch, capsys):
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4"])
+    shown.queue[0].state = State.FINE
+    monkeypatch.setattr(window, "selecting", lambda: True)
+    assert stays_open(monkeypatch, shown)
+    assert capsys.readouterr().out == ""
+    monkeypatch.setattr(window, "selecting", lambda: False)
+    assert stays_open(monkeypatch, shown)
+    assert "sample_a.mp4" in capsys.readouterr().out
+
+
 def test_empty_window_stays_open(monkeypatch):
     assert stays_open(monkeypatch, Window(lambda video, result: None))
 
