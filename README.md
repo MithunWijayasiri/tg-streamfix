@@ -4,9 +4,6 @@ Fixes MP4 videos that won't stream in Telegram Desktop and ask for a full downlo
 
 This usually happens because the video's header is too big, or sometimes because it is at the end of the file or gives no video length. tg-streamfix finds the cause and writes a fixed copy, without re-encoding unless you ask for it. Your original file is never changed.
 
-> [!NOTE]
-> Work in progress. Fix 3 only handles H.264 or HEVC video with one AAC audio track so far.
-
 ![The tg-streamfix window fixing three videos one after another](assets/preview.gif)
 
 ## What it does
@@ -104,8 +101,8 @@ A progress bar shows while FFmpeg or MP4Box works, but not when the output is pi
 | --- | --- |
 | Header at the end | Fix 1 moves it to the start. If that leaves it too big, Fix 2 and 3 follow |
 | Header gives no video length (likely cause, not yet confirmed by a playback test) | Fix 1 writes the header again, with the length |
-| Header too big | Fix 2 regroups the video data so the header shrinks |
-| Still too big | Fix 3 also evens out the frame timing, moving no frame by more than 0.05 seconds |
+| Header exceeds the size limit | Fix 2 regroups the video data to reduce the header size |
+| Header exceeds the limit after Fix 2 | Fix 3 also evens out the frame timing, moving no frame by more than 0.05 seconds. Supports H.264 or HEVC video with one AAC audio track |
 
 Use `--30fps` only if these fixes fail. It re-encodes the video to 30 fps (29.97 for sources such as 59.94) as HEVC at about the same bitrate, so quality drops a little. Other video, audio and subtitle tracks are copied as they are. It runs even if the header is fine, but not on videos of 30 fps or lower.
 
