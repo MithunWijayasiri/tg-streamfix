@@ -88,6 +88,16 @@ def test_when_the_window_stays_open(monkeypatch, state, hold, typed, open_):
     assert stays_open(monkeypatch, shown) is open_
 
 
+@pytest.mark.parametrize("state", [None, State.RUNNING, State.FIXED], ids=["empty", "running", "done"])
+def test_says_that_only_the_first_of_several_is_taken(state):
+    shown = Window(lambda video, result: None)
+    if state:
+        shown.add(["sample_a.mp4"])
+        shown.queue[0].state = state
+        shown.queue[0].result["output"] = "sample_a_fixed.mp4"
+    assert "only the first of several" in text_of(shown)
+
+
 def test_empty_window_stays_open(monkeypatch):
     assert stays_open(monkeypatch, Window(lambda video, result: None))
 

@@ -319,6 +319,9 @@ class Window(tools.Screen):
                 lines.append([(f" Closing in {self.countdown}... ", PLAIN), (keep, GREY)])
             else:
                 lines.append([(" Drag in more videos, or close the window.", GREY)])
+        # The console passes on only the first path, so the others can't be reported as missing.
+        hint = " Windows 10 takes only the first of several dragged together. Drop those on the exe icon instead."
+        lines.append([(hint, GREY)])
         if self.typed:
             lines.append([(" > " + self.typed, WHITE), ("   Enter adds it", GREY)])
         return lines
