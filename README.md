@@ -82,7 +82,7 @@ Fix 2      regroup... 7.0 MB, OK
 Saved      sample_b_fixed.mp4
 ```
 
-To fix every MP4 in a folder, name the folder instead of a video. A summary at the end counts the fixed, already fine and failed ones, and the exit code is 1 if any failed.
+To fix every MP4 in a folder, name the folder instead of a video. A summary at the end counts the fixed, already fine and failed ones (with `--check`, also those with a problem), and the exit code is 1 if any failed.
 
 A progress bar shows while FFmpeg or MP4Box works, but not when the output is piped or with `--json`.
 
