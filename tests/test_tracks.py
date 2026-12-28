@@ -61,6 +61,13 @@ def test_sample_times_include_offsets_and_edit_list(tmp_path):
     edits = box(b"edts", table(b"elst", ">Iii", (50, -1, 1), (100, 20, 1)))
     [track] = read(tmp_path, timing, offsets, edits=edits)
     assert track.sample_times() == pytest.approx([0.5, 0.53, 0.49])
+    assert not track.has_cuts
+
+
+def test_finds_cuts_in_edit_list(tmp_path):
+    edits = box(b"edts", table(b"elst", ">Iii", (10, 0, 1), (10, 200, 1)))
+    [track] = read(tmp_path, table(b"stts", ">II", (30, 10)), edits=edits)
+    assert track.has_cuts
 
 
 def test_reads_boxes_with_64_bit_size(tmp_path):

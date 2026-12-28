@@ -81,6 +81,8 @@ def verify(source: Video, target: Path, report: Report) -> Video:
 
 
 def verify_timing(source: Video, copy: Video, report: Report) -> None:
+    if any(t.has_cuts for t in source.tracks + copy.tracks if t.kind in ("vide", "soun")):
+        raise StreamfixError("The fixed copy was rejected: cuts in its edit list make its timing uncheckable.")
     for kind in ("vide", "soun"):
         [before], [after] = ([t.sample_times() for t in v.tracks if t.kind == kind] for v in (source, copy))
         if len(before) != len(after):

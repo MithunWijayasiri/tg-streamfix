@@ -13,6 +13,7 @@ class Track(NamedTuple):
     timing: list[tuple[int, int]]  # (number of samples, ticks each one lasts)
     offsets: list[tuple[int, int]]  # (number of samples, ticks between decoding and showing)
     start: float  # seconds the edit list moves the whole track
+    has_cuts: bool  # the edit list does more than that, so sample_times() is wrong
     chunks: int
     seek_points: int
     largest_seek_gap: int  # samples
@@ -64,24 +65,25 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
         largest_gap = max((b - a for a, b in pairwise([*keys, samples + 1])), default=0)
     else:  # playback can start at every sample
         seek_points, largest_gap = samples, min(samples, 1)
-    start = read_start(dict(children(boxes.get(b"edts", b""))), timescale, movie_timescale)
+    start, has_cuts = read_edits(dict(children(boxes.get(b"edts", b""))), timescale, movie_timescale)
     kind = mdia[b"hdlr"][8:12].decode("latin-1")
-    return Track(kind, timescale, timing, offsets, start, len(chunks), seek_points, largest_gap)
+    return Track(kind, timescale, timing, offsets, start, has_cuts, len(chunks), seek_points, largest_gap)
 
 
 def read_timescale(body: bytes) -> int:
     return struct.unpack_from(">I", body, 20 if body[:1] == b"\1" else 12)[0]
 
 
-def read_start(edts: dict[bytes, bytes], timescale: int, movie_timescale: int) -> float:
-    """Leading empty edits delay the track. The first real edit skips its beginning."""
+def read_edits(edts: dict[bytes, bytes], timescale: int, movie_timescale: int) -> tuple[float, bool]:
+    """Leading empty edits delay the track. The first real edit skips its beginning. Any after that are cuts."""
     start = 0.0
     row = ">Qqi" if edts.get(b"elst", b"")[:1] == b"\1" else ">Iii"
-    for duration, media_time, _ in table(edts, b"elst", row):
+    edits = table(edts, b"elst", row)
+    for i, (duration, media_time, _) in enumerate(edits, 1):
         if media_time >= 0:
-            return start - media_time / timescale
+            return start - media_time / timescale, i < len(edits)
         start += duration / movie_timescale
-    return start
+    return start, False
 
 
 def children(data: bytes):

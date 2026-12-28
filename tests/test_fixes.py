@@ -10,8 +10,8 @@ VIDEO = {"codec_type": "video", "codec_name": "hevc", "duration": "60.0"}
 AUDIO = {"codec_type": "audio", "codec_name": "aac", "duration": "60.0"}
 
 
-def track(kind="vide", timing=((100, 10),), offsets=(), start=0, seek_points=5):
-    return Track(kind, 1000, list(timing), list(offsets), start, 1, seek_points, largest_seek_gap=20)
+def track(kind="vide", timing=((100, 10),), offsets=(), start=0, has_cuts=False, seek_points=5):
+    return Track(kind, 1000, list(timing), list(offsets), start, has_cuts, 1, seek_points, largest_seek_gap=20)
 
 
 def video(tmp_path, streams=(VIDEO, AUDIO), tracks=(track(), track("soun")), at_start=True):
@@ -49,6 +49,7 @@ def test_rejects_bad_copy(monkeypatch, tmp_path, copy, message):
         ({"timing": [(50, 12), (50, 8)]}, "timing moved"),  # same length, but 0.1 s off in the middle
         ({"offsets": [(100, 100)]}, "timing moved"),
         ({"start": 0.1}, "timing moved"),
+        ({"has_cuts": True}, "cuts in its edit list"),
         ({"timing": [(99, 10)]}, "data is missing"),
     ],
 )
