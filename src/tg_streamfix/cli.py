@@ -163,7 +163,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
                     if apply is retime:
                         verify_timing(video, copy, report)
                 if not copy.header.too_big:
-                    saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_fixed"))
+                    saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_streamfix"))
         except (StreamfixError, OSError) as error:
             # MP4Box can't read a header that times too few samples. FFmpeg can, so Fix 3 still gets its turn.
             if apply is regroup and isinstance(error, StreamfixError):

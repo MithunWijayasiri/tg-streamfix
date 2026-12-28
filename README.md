@@ -54,7 +54,7 @@ pip install .
 ```
  QUEUE   1 of 3 done
 
- √ sample_a.mp4      fixed, saved as sample_a_fixed.mp4
+ √ sample_a.mp4      fixed, saved as sample_a_streamfix.mp4
  ► sample_b.mp4      Fix 2: regroup               ████████████░░░░░░░░░░░░░░░░░░  42%
                      header 11.1 MB, at end (limit 7 MB)
  • sample_c.mp4      waiting
@@ -62,7 +62,7 @@ pip install .
 
 Drag videos into the window one at a time: on Windows 10 it takes only the first of several dragged together. To add several at once, drag in their folder, or select them and drop them on the `tg-streamfix.exe` icon in Explorer.
 
-A folder adds every MP4 directly in it. Subfolders are skipped, and so are files whose names end like this tool's own copies, such as `sample_a_fixed.mp4`.
+A folder adds every MP4 directly in it. Subfolders are skipped, and so are files whose names end like this tool's own copies, such as `sample_a_streamfix.mp4`.
 
 Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed or was cancelled, the window closes after 5 seconds. With `--check`, it also stays open if a problem was found. Press any key to keep it open.
 
@@ -81,7 +81,7 @@ Checking   header 11.1 MB, at end (limit 7 MB)
            HEVC 10-bit, 59.93 fps, Opus
 Fix 2      regroup... 7.0 MB, OK
 
-Saved      sample_b_fixed.mp4
+Saved      sample_b_streamfix.mp4
 ```
 
 To fix every MP4 in a folder, name the folder instead of a video. A summary at the end counts the fixed, already fine and failed ones (with `--check`, also those with a problem), and the exit code is 1 if any failed.
@@ -108,7 +108,7 @@ A progress bar shows while FFmpeg or MP4Box works, but not when the output is pi
 
 Use `--30fps` only if these fixes fail. It re-encodes the video to 30 fps (29.97 for sources such as 59.94) as HEVC at about the same bitrate, so quality drops a little. Other video, audio and subtitle tracks are copied as they are. It runs even if the header is fine, but not on videos of 30 fps or lower.
 
-The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps.mp4` with `--30fps`). Before saving, tg-streamfix checks that the header is small enough and at the start, and that no video, audio or subtitle track was lost or changed length. It also checks that you can still jump to as many points in the video as before. A `--30fps` copy gets new jump points instead, checked to be at most 2 seconds apart.
+The copy is saved next to the original (`sample_a_streamfix.mp4`, or `sample_a_30fps.mp4` with `--30fps`). Before saving, tg-streamfix checks that the header is small enough and at the start, and that no video, audio or subtitle track was lost or changed length. It also checks that you can still jump to as many points in the video as before. A `--30fps` copy gets new jump points instead, checked to be at most 2 seconds apart.
 
 ## Troubleshooting
 

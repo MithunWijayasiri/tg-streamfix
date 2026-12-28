@@ -86,7 +86,7 @@ def test_when_the_window_stays_open(monkeypatch, state, hold, typed, open_):
     shown = Window(lambda video, result: None)
     shown.add(["sample_a.mp4"])
     shown.queue[0].state = state
-    shown.queue[0].result.update(output="sample_a_fixed.mp4", error="broken")
+    shown.queue[0].result.update(output="sample_a_streamfix.mp4", error="broken")
     shown.hold, shown.typed = hold, typed
     assert stays_open(monkeypatch, shown) is open_
 
@@ -97,7 +97,7 @@ def test_says_that_only_the_first_of_several_is_taken(state):
     if state:
         shown.add(["sample_a.mp4"])
         shown.queue[0].state = state
-        shown.queue[0].result["output"] = "sample_a_fixed.mp4"
+        shown.queue[0].result["output"] = "sample_a_streamfix.mp4"
     assert "only the first of several" in text_of(shown)
 
 
@@ -213,7 +213,7 @@ def test_dropped_video_is_not_held_up_by_earlier_text(monkeypatch, tmp_path):
 
 
 def test_dropped_folder_queues_its_videos(monkeypatch, tmp_path):
-    for name in ("sample_b.mp4", "sample_a.MP4", "sample_a_fixed.mp4", "notes.txt"):
+    for name in ("sample_b.mp4", "sample_a.MP4", "sample_a_streamfix.mp4", "notes.txt"):
         (tmp_path / name).touch()
     monkeypatch.setattr(window, "read_console", lambda: iter([f'"{tmp_path}"']))  # no Enter
     monkeypatch.setattr(window, "CLOSE_AFTER", 1)
@@ -269,7 +269,7 @@ def test_goes_on_after_failures(monkeypatch):
         elif video == "sample_d.mp4":
             cli.parse([video, "--cpu"])
         else:
-            result["output"] = "sample_e_fixed.mp4"
+            result["output"] = "sample_e_streamfix.mp4"
             raise Stopped  # after the copy was saved
 
     shown = Window(handle)
@@ -281,7 +281,7 @@ def test_goes_on_after_failures(monkeypatch):
     assert "RuntimeError('boom') in test_window.py" in text
     assert "cancelled, nothing was saved" in text
     assert "--cpu only works together with --30fps" in text
-    assert "fixed, saved as sample_e_fixed.mp4" in text
+    assert "fixed, saved as sample_e_streamfix.mp4" in text
     assert "1 fixed   3 failed   1 cancelled" in text
 
 

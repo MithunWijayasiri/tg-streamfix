@@ -78,7 +78,7 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
 
 ### Folders and output
 
-- Folder → its `.mp4` files by name. Skips subfolders and names ending in `_fixed`, `_30fps` (or with a number after).
+- Folder → its `.mp4` files by name. Skips subfolders and names ending in `_streamfix`, `_30fps` or `_fixed` (suffix until 0.1.0), also with a number after.
 - `--json`: folder → one line per video with its path in `video`. Single video → one indented object without it.
 - Folder exit code is 1 if any video failed.
 - Report saved only once something was read from the video: a wrong path or empty folder leaves none. Folder without write access → a note instead.

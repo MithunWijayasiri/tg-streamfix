@@ -15,7 +15,7 @@ MAPS = ["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"]
 MAX_DURATION_CHANGE = 0.1  # seconds
 MAX_TIME_SHIFT = 0.05  # seconds a single frame may move
 AUDIO_TIMING_LIMIT = 32768  # timing entries, 256 KB of the header
-COPY_NAME = re.compile(r"_(fixed|30fps)(_\d+)?$")  # what free_output_path() adds
+COPY_NAME = re.compile(r"_(streamfix|fixed|30fps)(_\d+)?$")  # what free_output_path() adds; "_fixed" until 0.1.0
 SEEK_GAP = 60  # frames between seek points after re-encoding, 2 seconds at 30 fps
 
 GPU_MISSING = "GPU encoding not available. Update the Nvidia driver, or run again with --cpu (very slow)."

@@ -196,7 +196,7 @@ def test_json(monkeypatch, tmp_path, capsys):
     assert captured.err == ""
     assert result["cause"] == "header_at_end"
     assert result["fix"] == "Fix 1"
-    assert result["output"] == str(tmp_path / f"{path.stem}_fixed.mp4")
+    assert result["output"] == str(tmp_path / f"{path.stem}_streamfix.mp4")
     assert result["error"] is None
     assert result["notes"] == [
         "Header position may not be the cause. If the copy won't play either, it is something else."
@@ -294,7 +294,7 @@ def test_fix_1(monkeypatch, tmp_path, capsys):
     assert run(monkeypatch, path) == 0
     out = capsys.readouterr().out
     assert "Fix 1      move header to start... 0.0 MB, OK" in out
-    fixed = [tmp_path / f"{path.stem}_fixed.mp4", tmp_path / f"{path.stem}_fixed_2.mp4"]
+    fixed = [tmp_path / f"{path.stem}_streamfix.mp4", tmp_path / f"{path.stem}_streamfix_2.mp4"]
     assert all(f"Saved      {f.name}" in out for f in fixed)
     assert sorted(tmp_path.iterdir()) == sorted([path, *fixed])
     assert all(find_header(read_boxes(f)).at_start for f in fixed)
@@ -310,7 +310,7 @@ def test_fix_2(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", limit)
     assert run(monkeypatch, path) == 0
     assert "Fix 2      regroup... 0.0 MB, OK" in capsys.readouterr().out
-    fixed = tmp_path / f"{path.stem}_fixed.mp4"
+    fixed = tmp_path / f"{path.stem}_streamfix.mp4"
     assert header_size(fixed) < limit
     assert path.read_bytes() == original
 
@@ -347,7 +347,7 @@ def test_fix_3(monkeypatch, tmp_path, tmp_path_factory, capsys):
     assert "Fix 2      regroup... 0.0 MB, still too big\nFix 3      retime... 0.0 MB, OK" in out
     assert "Check the audio sync" in out
 
-    fixed = tmp_path / f"{path.stem}_fixed.mp4"
+    fixed = tmp_path / f"{path.stem}_streamfix.mp4"
     assert sorted(tmp_path.iterdir()) == sorted([path, fixed])
     before, after = (next(t for t in read_tracks(p, read_boxes(p)) if t.kind == "vide") for p in (path, fixed))
     assert len(before.timing) > 200
@@ -446,7 +446,7 @@ def test_fix_3_on_h264(monkeypatch, tmp_path, tmp_path_factory, capsys, length):
     assert ("regroup... 0.0 MB, still too big" if length else "regroup... failed\n           Regrouping failed") in out
     assert "Fix 3      retime... 0.0 MB, OK" in out
 
-    fixed = tmp_path / f"{path.stem}_fixed.mp4"
+    fixed = tmp_path / f"{path.stem}_streamfix.mp4"
     before, after = read_track(path, "vide"), read_track(fixed, "vide")
     assert after.seek_points == before.seek_points > 1
     assert len(after.timing) < len(before.timing)
@@ -485,7 +485,7 @@ def test_video_without_length_and_header_at_start(monkeypatch, tmp_path, tmp_pat
     assert "the header gives no video length\n" in out
     assert "Fix 1      move header to start... 0.0 MB, OK" in out
     assert "Header position" not in out
-    assert not read_video(moved.with_name(f"{moved.stem}_fixed.mp4"), Report(moved)).no_length
+    assert not read_video(moved.with_name(f"{moved.stem}_streamfix.mp4"), Report(moved)).no_length
 
 
 @needs_ffmpeg
@@ -741,7 +741,7 @@ def test_missing_file(monkeypatch, tmp_path, capsys):
 @needs_ffmpeg
 def test_folder(monkeypatch, tmp_path, capsys):
     video = make_video(tmp_path).rename(tmp_path / "sample_b.mp4")
-    shutil.copy(video, tmp_path / "sample_b_fixed.mp4")
+    shutil.copy(video, tmp_path / "sample_b_streamfix.mp4")
     shutil.copy(video, tmp_path / "sample_b_30fps_2.mp4")
     (tmp_path / "sample_a.mp4").write_bytes(b"broken")
     (tmp_path / "notes.txt").touch()
@@ -752,7 +752,7 @@ def test_folder(monkeypatch, tmp_path, capsys):
     assert "Video      sample_a.mp4 (1 of 2)" in out
     assert "Video      sample_b.mp4 (2 of 2)" in out
     assert out.endswith("Done       1 fixed, 1 failed\n")
-    assert set(tmp_path.iterdir()) - before == {tmp_path / "sample_b_fixed_2.mp4"}
+    assert set(tmp_path.iterdir()) - before == {tmp_path / "sample_b_streamfix_2.mp4"}
 
 
 @needs_ffmpeg
@@ -766,7 +766,7 @@ def test_folder_json_has_one_line_per_video(monkeypatch, tmp_path, capsys):
 
 
 def test_folder_without_videos(monkeypatch, tmp_path, capsys):
-    (tmp_path / "sample_a_fixed.mp4").touch()
+    (tmp_path / "sample_a_fixed.mp4").touch()  # from version 0.1.0
     assert run(monkeypatch, tmp_path, "--json") == 1
     assert "No MP4 to fix in this folder." in json.loads(capsys.readouterr().out)["error"]
 
