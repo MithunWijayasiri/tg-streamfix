@@ -74,9 +74,9 @@ def verify(source: Video, target: Path, report: Report) -> Video:
             raise StreamfixError(f"The fixed copy was rejected: it has {len(after)} of {len(before)} {kind} tracks.")
         if any(abs(a - b) > MAX_DURATION_CHANGE for a, b in zip(before, after)):
             raise StreamfixError(f"The fixed copy was rejected: the length of its {kind} changed.")
-    before, after = seek_points(source), seek_points(copy)
-    if after < before:
-        raise StreamfixError(f"The fixed copy was rejected: it has {after} of {before} seek points.")
+    wanted, kept = seek_points(source), seek_points(copy)
+    if kept < wanted:
+        raise StreamfixError(f"The fixed copy was rejected: it has {kept} of {wanted} seek points.")
     return copy
 
 

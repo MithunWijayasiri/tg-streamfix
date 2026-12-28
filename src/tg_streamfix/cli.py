@@ -97,8 +97,8 @@ def main() -> int:
     if os.name == "nt" and sys.stdout.isatty():
         os.system("")  # turns on colour support in the older Windows console
     # File names may not fit the output's encoding. Line buffering keeps stdout and stderr in order.
-    sys.stdout.reconfigure(errors="replace", line_buffering=True)
-    sys.stderr.reconfigure(errors="replace")
+    sys.stdout.reconfigure(errors="replace", line_buffering=True)  # type: ignore[union-attr]
+    sys.stderr.reconfigure(errors="replace")  # type: ignore[union-attr]
 
     video = args.video.absolute()
     report = Report(video)

@@ -6,6 +6,7 @@ Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed
 
 ```
 pip install -e ".[dev]"
+mypy src
 pytest
 tg-streamfix sample_a.mp4
 ```
@@ -20,6 +21,7 @@ tg-streamfix sample_a.mp4
 - `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
 - `src/tg_streamfix/cli.py`: arguments, terminal output
 - `src/tg_streamfix/errors.py`: `StreamfixError`, message shown to user as is, exit code 1
+- `.github/workflows/ci.yml`: `mypy` and `pytest` on every PR and push to `main`; FFmpeg and MP4Box pinned by URL and checksum; a skipped test fails the run
 
 ## Rules
 

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+  FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+  GPAC_URL: https://download.tsi.telecom-paristech.fr/gpac/release/26.07/gpac-26.07-rev0-ga07cbfff-master-x64.exe
+  GPAC_SHA256: f4503b9b11453fde2908a2ea2a096d673b3a3037b15508986d45ddbf24b50cfb
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.x"] # oldest supported, newest stable
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install FFmpeg and MP4Box
+        run: |
+          function Get-Tool($url, $sha256, $file) {
+            curl.exe -fsSL --retry 3 -o $file $url
+            if ($LASTEXITCODE) { throw "Download failed: $url" }
+            if ((Get-FileHash $file).Hash -ne $sha256) { throw "Wrong checksum: $url" }
+          }
+          cd $env:RUNNER_TEMP
+          Get-Tool $env:FFMPEG_URL $env:FFMPEG_SHA256 ffmpeg.zip
+          Expand-Archive ffmpeg.zip ffmpeg
+          (Resolve-Path ffmpeg\*\bin).Path >> $env:GITHUB_PATH
+          Get-Tool $env:GPAC_URL $env:GPAC_SHA256 gpac.exe
+          Start-Process .\gpac.exe /S -Wait
+          & "C:\Program Files\GPAC\MP4Box.exe" -version
+      - run: pip install -e ".[dev]"
+      - run: mypy src
+      - run: pytest --junitxml=results.xml
+      - name: Fail if a test was skipped
+        run: if (-not (Select-String -Quiet 'skipped="0"' results.xml)) { throw "Some tests were skipped." }
