@@ -22,6 +22,12 @@ class Report:
         """Save under the next free number and return the path to show the user."""
         folder = Path(os.environ["LOCALAPPDATA"], "tg-streamfix", "reports")
         folder.mkdir(parents=True, exist_ok=True)
-        name = next(n for i in itertools.count(1) if not (folder / (n := f"report-{i}.txt")).exists())
-        (folder / name).write_text("\n\n".join(self._parts) + "\n", encoding="utf-8")
-        return rf"%LOCALAPPDATA%\tg-streamfix\reports\{name}"
+        for i in itertools.count(1):
+            name = f"report-{i}.txt"
+            try:
+                # Mode "x" fails on an existing file, so runs at the same time can't overwrite each other.
+                with (folder / name).open("x", encoding="utf-8") as f:
+                    f.write("\n\n".join(self._parts) + "\n")
+            except FileExistsError:
+                continue
+            return rf"%LOCALAPPDATA%\tg-streamfix\reports\{name}"
