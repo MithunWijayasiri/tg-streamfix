@@ -60,15 +60,19 @@ def mb(size: int) -> str:
 
 
 def save_report(report: Report, result: dict, file=None) -> None:
-    path = report.save()
+    try:
+        path = report.save()
+    except OSError as error:  # such as a folder without write access; the result still counts
+        note(result, "Note", f"Could not save a report beside the video: {error.strerror}", file=file)
+        return
     result["report"] = str(path)
-    line("Report", rf"%LOCALAPPDATA%\tg-streamfix\reports\{path.name}", file=file)
+    line("Report", str(path), file=file)
 
 
-def note(result: dict, label: str, text: str) -> None:
+def note(result: dict, label: str, text: str, file=None) -> None:
     """A warning, printed and kept for --json."""
     result["notes"].append(text)
-    line(label, text, YELLOW)
+    line(label, text, YELLOW, file=file)
 
 
 def process(path: Path, args: argparse.Namespace, report: Report, result: dict) -> None:
@@ -159,7 +163,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
                     if apply is retime:
                         verify_timing(video, copy, report)
                 if not copy.header.too_big:
-                    saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_fixed"))
+                    saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_streamfix"))
         except (StreamfixError, OSError) as error:
             # MP4Box can't read a header that times too few samples. FFmpeg can, so Fix 3 still gets its turn.
             if apply is regroup and isinstance(error, StreamfixError):
@@ -197,8 +201,10 @@ def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
         result["error"] = str(error)
         line("Failed", str(error), RED, file=sys.stderr)
         # An OSError's full text holds the path in an escaped form the report can't filter.
-        report.add(f"Failed: {error.strerror if isinstance(error, OSError) else error}")
-        save_report(report, result, file=sys.stderr)
+        reason = error.strerror if isinstance(error, OSError) else error
+        if report.parts:  # else nothing was read, as with a wrong path, and the message says it all
+            report.add(f"Failed: {reason}")
+            save_report(report, result, file=sys.stderr)
         return 1
     return 0
 

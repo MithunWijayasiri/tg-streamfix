@@ -15,7 +15,7 @@ MAPS = ["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"]
 MAX_DURATION_CHANGE = 0.1  # seconds
 MAX_TIME_SHIFT = 0.05  # seconds a single frame may move
 AUDIO_TIMING_LIMIT = 32768  # timing entries, 256 KB of the header
-COPY_NAME = re.compile(r"_(fixed|30fps)(_\d+)?$")  # what free_output_path() adds
+COPY_NAME = re.compile(r"_(streamfix|fixed|30fps)(_\d+)?$")  # what free_output_path() adds; "_fixed" until 0.1.0
 SEEK_GAP = 60  # frames between seek points after re-encoding, 2 seconds at 30 fps
 
 GPU_MISSING = "GPU encoding not available. Update the Nvidia driver, or run again with --cpu (very slow)."
@@ -42,28 +42,39 @@ def retime(source: Video, target: Path, report: Report) -> None:
     if len(videos) != 1 or len(audios) != 1:
         raise StreamfixError("Cannot rebuild safely: it needs exactly one video and one audio track.")
     [video], [audio] = videos, audios
-    if video.get("codec_name") not in ("h264", "hevc") or audio.get("codec_name") != "aac":
-        raise StreamfixError("Cannot rebuild safely: only H.264 or HEVC video with AAC audio is supported.")
+    if video.get("codec_name") not in ("h264", "hevc") or audio.get("codec_name") not in ("aac", "opus"):
+        raise StreamfixError("Cannot rebuild safely: only H.264 or HEVC video with AAC or Opus audio is supported.")
 
     # avg_frame_rate is skewed by the uneven timing this repairs.
     rate = Fraction(video["r_frame_rate"])
     # 60000/1001 fits a timescale of 60000 exactly. Whole rates such as 25 need a finer one.
     timescale = rate.numerator if rate.denominator > 1 else rate.numerator * 1000
-    video_frame = 1 / (rate * Fraction(video["time_base"]))
-    audio_frame = 1024 / (int(audio["sample_rate"]) * Fraction(audio["time_base"]))
+    path, video_base, audio_base = source.path, Fraction(video["time_base"]), Fraction(audio["time_base"])
+    if video_base > Fraction(1, timescale) and (1 / (rate * video_base)).denominator > 1:
+        # setts can only give whole ticks of its input, and such long ones would leave the frame lengths uneven.
+        # Its time_base option can't help: what it does depends on the FFmpeg version.
+        path = target.with_name("finer.mp4")
+        args = ["-v", "warning", "-i", str(source.path), *MAPS, "-c", "copy", "-video_track_timescale", str(timescale)]
+        run("Retiming", "ffmpeg", [*args, str(path)], report, length(source))
+        video_base, audio_base = Fraction(1, timescale), Fraction(1, int(audio["sample_rate"]))
+    video_frame = 1 / (rate * video_base)
+    audio_frame = 1024 / (int(audio["sample_rate"]) * audio_base)
 
     # A start between two ticks of the new timescale would make the copy's frame lengths round unevenly.
-    tick = 1 / (timescale * Fraction(video["time_base"]))
+    tick = 1 / (timescale * video_base)
 
     step = target.with_name("step.mp4")
-    args = ["-v", "warning", "-i", str(source.path), *MAPS, "-c", "copy"]
+    args = ["-v", "warning", "-i", str(path), *MAPS, "-c", "copy"]
     args += ["-bsf:v", snap(video_frame, tick)]
     # Packets a bit closer together than audio_frame would drift from the video, so a small table stays as it is.
-    if any(t.kind == "soun" and len(t.timing) > AUDIO_TIMING_LIMIT for t in source.tracks):
+    # Opus packets have no fixed length, so their table always does.
+    big_table = any(t.kind == "soun" and len(t.timing) > AUDIO_TIMING_LIMIT for t in source.tracks)
+    if big_table and audio["codec_name"] == "aac":
         args += ["-bsf:a", snap(audio_frame, Fraction(1))]
     args += ["-video_track_timescale", str(timescale)]
     # With FFmpeg's default movie timescale, MP4Box regroups only part of the file.
     run("Retiming", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report, length(source))
+    target.with_name("finer.mp4").unlink(missing_ok=True)  # as big as the video, so free its space before the next copy
     interleave(step, target, report)
 
 

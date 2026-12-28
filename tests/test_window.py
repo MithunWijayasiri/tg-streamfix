@@ -1,6 +1,7 @@
 import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -85,7 +86,7 @@ def test_when_the_window_stays_open(monkeypatch, state, hold, typed, open_):
     shown = Window(lambda video, result: None)
     shown.add(["sample_a.mp4"])
     shown.queue[0].state = state
-    shown.queue[0].result.update(output="sample_a_fixed.mp4", error="broken")
+    shown.queue[0].result.update(output="sample_a_streamfix.mp4", error="broken")
     shown.hold, shown.typed = hold, typed
     assert stays_open(monkeypatch, shown) is open_
 
@@ -96,13 +97,41 @@ def test_says_that_only_the_first_of_several_is_taken(state):
     if state:
         shown.add(["sample_a.mp4"])
         shown.queue[0].state = state
-        shown.queue[0].result["output"] = "sample_a_fixed.mp4"
+        shown.queue[0].result["output"] = "sample_a_streamfix.mp4"
     assert "only the first of several" in text_of(shown)
 
 
 def test_shows_the_version():
     version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     assert f"tg-streamfix · v{version}" in text_of(Window(lambda video, result: None))
+
+
+def test_selecting_text_pauses_the_page_and_keeps_the_window_open(monkeypatch, capsys):
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4"])
+    shown.queue[0].state = State.FINE
+    monkeypatch.setattr(window, "selecting", lambda: True)
+    assert stays_open(monkeypatch, shown)
+    assert capsys.readouterr().out == ""
+    monkeypatch.setattr(window, "selecting", lambda: False)
+    assert stays_open(monkeypatch, shown)
+    assert "sample_a.mp4" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("flags", "end", "selected", "ended"),
+    [(0x0, 5, False, False), (0x7, 5, True, True), (0xF, 5, True, False), (0x7, 9, True, False), (0x1, 5, True, False)],
+    ids=["nothing", "click", "button-down", "text", "keyboard"],
+)
+def test_only_a_plain_click_ends_its_selection(monkeypatch, flags, end, selected, ended):
+    sent = []
+    kernel32 = SimpleNamespace(
+        GetConsoleSelectionInfo=lambda info: info.__setitem__(slice(4), (flags, 5, 5, end)), GetConsoleWindow=lambda: 1
+    )
+    user32 = SimpleNamespace(PostMessageW=lambda *args: sent.append(args))
+    monkeypatch.setattr(window.ctypes, "windll", SimpleNamespace(kernel32=kernel32, user32=user32))
+    assert window.selecting() is selected
+    assert bool(sent) is ended
 
 
 def test_empty_window_stays_open(monkeypatch):
@@ -184,7 +213,7 @@ def test_dropped_video_is_not_held_up_by_earlier_text(monkeypatch, tmp_path):
 
 
 def test_dropped_folder_queues_its_videos(monkeypatch, tmp_path):
-    for name in ("sample_b.mp4", "sample_a.MP4", "sample_a_fixed.mp4", "notes.txt"):
+    for name in ("sample_b.mp4", "sample_a.MP4", "sample_a_streamfix.mp4", "notes.txt"):
         (tmp_path / name).touch()
     monkeypatch.setattr(window, "read_console", lambda: iter([f'"{tmp_path}"']))  # no Enter
     monkeypatch.setattr(window, "CLOSE_AFTER", 1)
@@ -240,7 +269,7 @@ def test_goes_on_after_failures(monkeypatch):
         elif video == "sample_d.mp4":
             cli.parse([video, "--cpu"])
         else:
-            result["output"] = "sample_e_fixed.mp4"
+            result["output"] = "sample_e_streamfix.mp4"
             raise Stopped  # after the copy was saved
 
     shown = Window(handle)
@@ -252,7 +281,7 @@ def test_goes_on_after_failures(monkeypatch):
     assert "RuntimeError('boom') in test_window.py" in text
     assert "cancelled, nothing was saved" in text
     assert "--cpu only works together with --30fps" in text
-    assert "fixed, saved as sample_e_fixed.mp4" in text
+    assert "fixed, saved as sample_e_streamfix.mp4" in text
     assert "1 fixed   3 failed   1 cancelled" in text
 
 
@@ -306,12 +335,31 @@ def test_long_reason_is_shortened_when_the_queue_does_not_fit():
     shown = Window(lambda video, result: None)
     shown.add(["sample_a.mp4", "sample_b.mp4"])
     shown.queue[0].state = State.FAILED
-    shown.queue[0].result.update(error="broken " * 90, report="report-1.txt")
+    shown.queue[0].result.update(error="broken " * 90, report=r"C:\videos\sample_a_report.txt")
     shown.queue[1].state = State.RUNNING
     text = text_of(shown, 79, 25)
     assert "sample_a.mp4 " in text and "failed: broken" in text and "broken…" in text
-    assert "details in report-1.txt" in text
+    assert r"details in C:\videos\sample_a_report.txt" in text
     assert "sample_b.mp4 " in text and "more not shown" not in text
+
+
+def test_shortened_reason_keeps_the_whole_report_path():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4", "sample_b.mp4"])
+    report = "C:\\" + "nested_folder\\" * 8 + "sample_a_report.txt"
+    shown.queue[0].state = State.FAILED
+    shown.queue[0].result.update(error="broken " * 90, report=report)
+    shown.queue[1].state = State.RUNNING
+    text = text_of(shown, 79, 25)
+    assert "broken…" in text and "sample_b.mp4 " in text
+    assert f"detailsin{report}" in "".join(text.split())
+
+
+def test_copy_hint_fits_80_columns():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4"])
+    shown.queue[0].state = State.FINE
+    assert "Select text and press Enter to copy." in text_of(shown, 79, 25)
 
 
 def test_tall_result_does_not_hide_shorter_ones():

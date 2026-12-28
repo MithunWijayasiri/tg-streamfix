@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 
@@ -6,28 +5,27 @@ class Report:
     """Technical details for debugging, saved without file names or paths."""
 
     def __init__(self, video: Path):
+        self._video = video
         # Paths come before the name they contain. A bare drive has no name.
         secrets = [(str(video), "<video>"), (video.as_posix(), "<video>"), (video.name, "<video>")]
         secrets[2:2] = [(str(video.parent), "<folder>"), (video.parent.as_posix(), "<folder>")]
         self._secrets = [(secret, label) for secret, label in secrets if secret]
-        self._parts: list[str] = []
+        self.parts: list[str] = []
 
     def add(self, text: str) -> None:
         for secret, label in self._secrets:
             text = text.replace(secret, label)
-        self._parts.append(text)
+        self.parts.append(text)
 
     def save(self) -> Path:
-        """Save under the next free number."""
-        folder = Path(os.environ["LOCALAPPDATA"], "tg-streamfix", "reports")
-        folder.mkdir(parents=True, exist_ok=True)
+        """Save beside the video, under the next free name."""
         i = 1
         while True:
-            path = folder / f"report-{i}.txt"
+            path = self._video.with_name(f"{self._video.stem}_report{f'_{i}' if i > 1 else ''}.txt")
             try:
                 # Mode "x" fails on an existing file, so runs at the same time can't overwrite each other.
                 with path.open("x", encoding="utf-8") as f:
-                    f.write("\n\n".join(self._parts) + "\n")
+                    f.write("\n\n".join(self.parts) + "\n")
                 return path
             except FileExistsError:
                 i += 1

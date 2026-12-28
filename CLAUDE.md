@@ -20,7 +20,7 @@ tg-streamfix samples
 - `src/tg_streamfix/detect.py`: `Video` (header, streams, tracks), ffprobe reading, decision rules, `HEADER_LIMIT`
 - `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names, videos in a folder
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box, progress bar
-- `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
+- `src/tg_streamfix/report.py`: report beside the video (`sample_a_report.txt`), no file names, paths or metadata tags inside
 - `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, `own_window()`
 - `src/tg_streamfix/window.py`: the exe's own window: queue, page, dropped and typed paths, closing. Gets progress through `tools.screen`
 - `src/tg_streamfix/__main__.py`: PyInstaller entry point (absolute import), `python -m tg_streamfix`
@@ -50,7 +50,7 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
   - The margin covers the few parts read besides the header.
   - Largest header confirmed playing: 6.98 MiB (fixed `sample_b.mp4`).
 - Fix 1 can grow the header (FFmpeg may store audio packets one by one) → goes on to Fix 2 and 3 if too big.
-- Fix 3 takes one H.264 or HEVC video and one AAC audio track.
+- Fix 3 takes one H.264 or HEVC video and one AAC or Opus audio track.
 
 ### Missing video length
 
@@ -60,13 +60,15 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
 
 ### Timing
 
-- Fix 3, audio: evened out only if its `stts` has over 32,768 entries (`AUDIO_TIMING_LIMIT`, 256 KB).
+- Fix 3, audio: AAC evened out only if its `stts` has over 32,768 entries (`AUDIO_TIMING_LIMIT`, 256 KB).
   - Always evening out → packets a bit closer than 1024 samples drift: 0.095 s on a real 91-minute file with 1,338 entries → copy rejected.
   - Never evening out → adds 1.2 MB to a real file with 163,272 entries.
+  - Opus never evened out: its packets have no fixed length.
 - Fix 3, video: rounds PTS-DTS, except near half a frame → rounds PTS itself. Rounding everything from PTS put thousands of `sample_c.mp4` frames at the same time.
 - A copy with more shared display times than the source is rejected.
 - `stts` can time more or fewer samples than `stsz` holds → `stsz` is right. MP4Box can't open a file with fewer → Fix 2 fails, Fix 3 (FFmpeg first) still runs.
-- `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`, it changes playback speed.
+- `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`: FFmpeg 7.1 only relabels timestamps, which changes playback speed, newer versions convert them.
+- `setts` gives whole source ticks → source ticks longer than the copy's (1/16000 s for 59.94 fps) leave frame lengths uneven: 235,740 entries on a real file. Fix 3 first copies such a file to the finer timescale → 2 entries.
 
 ### Seek points
 
@@ -76,9 +78,10 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
 
 ### Folders and output
 
-- Folder → its `.mp4` files by name. Skips subfolders and names ending in `_fixed`, `_30fps` (or with a number after).
+- Folder → its `.mp4` files by name. Skips subfolders and names ending in `_streamfix`, `_30fps` or `_fixed` (suffix until 0.1.0), also with a number after.
 - `--json`: folder → one line per video with its path in `video`. Single video → one indented object without it.
 - Folder exit code is 1 if any video failed.
+- Report saved only once something was read from the video: a wrong path or empty folder leaves none. Folder without write access → a note instead.
 - Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
 
 ### Exe window
@@ -89,7 +92,7 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
 - All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open.
 - Ctrl+C cancels the current video, never ends the window.
 - Fixes run in the main thread, because Ctrl+C arrives there; reading the console and queueing run in threads.
-- Mouse selection is off: a click would freeze output, and the fix with it.
+- Mouse selection is on, so errors can be copied. Windows holds back output during a selection, and the fix with it → `draw()` writes nothing while `selecting()`. A plain click selects one character and would look like a freeze → `selecting()` ends it with Esc. A selection keeps the window open.
 - Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, drag in their folder, or drop several on the exe icon.
 - Draw only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
 - Version comes from package metadata → exe build needs `--copy-metadata tg-streamfix`, or window crashes at start; `--help` doesn't catch that.

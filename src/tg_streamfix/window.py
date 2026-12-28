@@ -85,7 +85,7 @@ class Entry:
     def outcome(self) -> list[tuple[str, str]]:
         """What to say about a finished video, and in which colour."""
         result, color = self.result, self.state.value[1]
-        report = Path(result["report"]).name if result.get("report") else ""
+        report = result.get("report")
         main = {
             State.FIXED: lambda: f"fixed, saved as {Path(result['output']).name}",
             State.FINE: lambda: "no known issue found",
@@ -112,15 +112,27 @@ def read_console() -> Iterator[str]:
     """What is typed or dropped, as it arrives."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     console = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
-    # Ctrl+C still works, but keys arrive without Enter and are not shown. Also turns off selecting text with the mouse:
-    # one click would freeze the window, and with it the fix.
-    kernel32.SetConsoleMode(console, 0x0001 | 0x0080)  # ENABLE_PROCESSED_INPUT, ENABLE_EXTENDED_FLAGS
+    # Ctrl+C still works, but keys arrive without Enter and are not shown. The mouse selects text.
+    # ENABLE_PROCESSED_INPUT, ENABLE_QUICK_EDIT_MODE, ENABLE_EXTENDED_FLAGS
+    kernel32.SetConsoleMode(console, 0x0001 | 0x0040 | 0x0080)
     text, count = ctypes.create_unicode_buffer(1024), ctypes.c_uint32()
     while True:
         if kernel32.ReadConsoleW(console, text, 1024, ctypes.byref(count), None):
             yield ctypes.wstring_at(text, count.value)
         elif (error := ctypes.get_last_error()) != 995:  # ERROR_OPERATION_ABORTED: Ctrl+C
             raise ctypes.WinError(error)
+
+
+def selecting() -> bool:
+    """Whether text is being selected in the console. Ends the one-character selection that a plain click makes."""
+    kernel32 = ctypes.windll.kernel32
+    info = (ctypes.c_uint32 * 4)()  # CONSOLE_SELECTION_INFO
+    kernel32.GetConsoleSelectionInfo(info)
+    flags, _, start, end = info
+    # CONSOLE_MOUSE_SELECTION without CONSOLE_MOUSE_DOWN: the button is up again. Else it would look like a frozen window.
+    if flags & 0x4 and not flags & 0x8 and start == end:
+        ctypes.windll.user32.PostMessageW(ctypes.c_void_p(kernel32.GetConsoleWindow()), 0x0100, 0x1B, 0)  # Esc key down
+    return bool(flags & 0x1)  # CONSOLE_SELECTION_IN_PROGRESS
 
 
 def char_width(char: str) -> int:
@@ -199,6 +211,8 @@ class Window(tools.Screen):
             close_at = time.monotonic() + CLOSE_AFTER
         try:
             while not any(entry.state is State.WAITING for entry in self.queue):
+                if selecting():
+                    self.hold = True
                 if self.hold or self.typed:
                     close_at = None
                 left = None if close_at is None else math.ceil(close_at - time.monotonic())
@@ -278,6 +292,9 @@ class Window(tools.Screen):
 
     def draw(self) -> None:
         with self.lock:
+            # Windows holds back output until the selection ends, and with it the fix.
+            if selecting():
+                return
             size = shutil.get_terminal_size()
             lines = self.page(size.columns - 1, size.lines)  # a full last column could wrap
             if self.closed or (size, lines) == self.shown:
@@ -330,7 +347,7 @@ class Window(tools.Screen):
                 keep = "Press any key or drag in a video to keep the window open."
                 lines.append([(f" Closing in {self.countdown}... ", PLAIN), (keep, GREY)])
             else:
-                lines.append([(" Drag in more videos, or close the window.", GREY)])
+                lines.append([(" Drag in more videos or close the window. Select text and press Enter to copy.", GREY)])
         # The console passes on only the first path, so the others can't be reported as missing.
         hint = " Windows 10 takes only the first of several dragged together. Drag in their folder instead."
         lines.append([(hint, GREY)])
@@ -342,8 +359,8 @@ class Window(tools.Screen):
         """The queue. If it doesn't fit, the current video and the failed ones go first."""
         name_width = max(16, min(36, max(sum(map(char_width, Path(entry.path).name)) for entry in self.queue)))
         blocks = [self.block(entry, name_width, width) for entry in self.queue]
-        if sum(map(len, blocks)) > height:  # shorten long reasons; the last line names the report
-            blocks = [[*block[:2], [*block[2], ("…", GREY)], block[-1]] if len(block) > 4 else block for block in blocks]
+        if sum(map(len, blocks)) > height:
+            blocks = [self.shorten(block) for block in blocks]
         if sum(map(len, blocks)) <= height:
             return [line for block in blocks for line in block]
         states = [entry.state for entry in self.queue]
@@ -361,6 +378,12 @@ class Window(tools.Screen):
             left -= len(blocks[i])
         lines = [line for i in sorted(shown) for line in blocks[i]]
         return [*lines, [(f"   … {len(blocks) - len(shown)} more not shown", GREY)]]
+
+    def shorten(self, block: list[Line]) -> list[Line]:
+        """Cut a long reason, but keep every line of the report's path."""
+        last = len(block) - 1
+        report = next((i for i, line in enumerate(block) if line[-1][0].lstrip().startswith("details in ")), last)
+        return [*block[:2], [*block[2], ("…", GREY)], *block[report:]] if report > 3 else block
 
     def block(self, entry: Entry, name_width: int, width: int) -> list[Line]:
         mark, color, _ = entry.state.value
