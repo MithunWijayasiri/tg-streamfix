@@ -13,7 +13,30 @@ Telegram Desktop can play a video while it downloads, but gives up if the MP4's 
 
 ## Install
 
-You need Windows, Python 3.11 or newer, [FFmpeg](https://ffmpeg.org) and [GPAC (MP4Box)](https://gpac.io). GPAC is only used when the header is too big, and for `--30fps`.
+You need Windows, [FFmpeg](https://ffmpeg.org) and [GPAC (MP4Box)](https://gpac.io). GPAC is only used when the header is too big, and for `--30fps`. To install both:
+
+```
+winget install --id Gyan.FFmpeg
+winget install --id GPAC.GPAC
+```
+
+If you use a terminal, open a new one afterwards. The old one won't find FFmpeg.
+
+Then download `tg-streamfix.exe` from the [Releases page](https://github.com/MithunWijayasiri/tg-streamfix/releases). You don't need Python.
+
+The exe is not signed, so Windows may warn you about an "unknown publisher" when you first run it.
+
+To check that the download is intact, also download `tg-streamfix.exe.sha256` and run this in PowerShell, in the folder with both files:
+
+```
+(Get-FileHash tg-streamfix.exe).Hash -eq (-split (Get-Content tg-streamfix.exe.sha256))[0]
+```
+
+It prints `True` if the file is fine. If it prints `False`, download it again.
+
+### Install from source
+
+With Python 3.11 or newer, you can install it as a command instead:
 
 ```
 git clone https://github.com/MithunWijayasiri/tg-streamfix.git
@@ -23,7 +46,7 @@ pip install .
 
 ## Use
 
-In a terminal:
+In a terminal. With the downloaded exe, type `.\tg-streamfix.exe` instead of `tg-streamfix`, in the folder that holds it:
 
 ```
 > tg-streamfix sample_b.mp4
@@ -37,14 +60,7 @@ Saved      sample_b_fixed.mp4
 
 ### Drop a video on the exe
 
-tg-streamfix can also run as `tg-streamfix.exe`: drop a video on it in Explorer, read the result, then press Enter to close the window. FFmpeg and GPAC are still needed.
-
-There is no exe to download yet. To build it yourself, run this in the repo folder; the exe appears in `dist`:
-
-```
-pip install . pyinstaller
-pyinstaller --onefile --name tg-streamfix --specpath build src/tg_streamfix/__main__.py
-```
+Drop a video on `tg-streamfix.exe` in Explorer, read the result, then press Enter to close the window.
 
 Dropping takes one video at a time and uses no options. For options, use a terminal.
 
@@ -73,8 +89,8 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 
 | Message | What to do |
 | --- | --- |
-| `FFmpeg not found` | Run `winget install --id Gyan.FFmpeg`, then reopen the terminal |
-| `MP4Box not found` | Install [GPAC](https://gpac.io) |
+| `FFmpeg not found` | Run `winget install --id Gyan.FFmpeg`, then close the window and try again in a new one |
+| `MP4Box not found` | Run `winget install --id GPAC.GPAC`, or install [GPAC](https://gpac.io) |
 | `the following arguments are required: video` | Drop a video on the exe instead of double-clicking it, or name one in the command |
 | `unrecognized arguments` | Put quotes around names with spaces. Give or drop one video at a time |
 | `File not found` | Check the path |
