@@ -27,7 +27,7 @@ tg-streamfix sample_a.mp4
 - Standard library only at runtime.
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.
 - Header position and size decide the fix. Don't guess from codec or frame rate.
-- `HEADER_LIMIT` is 7 MiB: for files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule. The margin covers the few parts read besides the header. Largest header confirmed playing is 6.1 MB.
+- `HEADER_LIMIT` is 7 MiB: for files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule. The margin covers the few parts read besides the header. Largest header confirmed playing is 6.98 MiB (fixed `sample_b.mp4`).
 - Every fix must keep all seek points (`stss` entries): a copy that lost them plays from the start, but jumping ahead on a phone keeps loading. Never rebuild from raw HEVC with MP4Box; it keeps only IDR seek points.
 - FFmpeg and MP4Box can exit with 0 and still leave a bad copy → measure the copy, don't trust the exit code.
 - `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`, it changes playback speed.
