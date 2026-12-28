@@ -16,9 +16,18 @@ def table(kind: bytes, row: str, *rows) -> bytes:
     return box(kind, bytes(4), len(rows).to_bytes(4), *(struct.pack(row, *r) for r in rows))
 
 
-def read(tmp_path, *tables, mdhd=bytes(12) + (1000).to_bytes(4)):
+def large_box(kind: bytes, *body: bytes) -> bytes:
+    data = b"".join(body)
+    return (1).to_bytes(4) + kind + (16 + len(data)).to_bytes(8) + data
+
+
+TIMESCALE = bytes(12) + (1000).to_bytes(4)
+
+
+def read(tmp_path, *tables, mdhd=TIMESCALE, edits=b"", outer=box):
     media = [box(b"mdhd", mdhd), box(b"hdlr", bytes(8), b"vide")]
-    moov = box(b"moov", box(b"trak", box(b"mdia", *media, box(b"minf", box(b"stbl", *tables)))))
+    trak = outer(b"trak", edits, box(b"mdia", *media, box(b"minf", box(b"stbl", *tables))))
+    moov = outer(b"moov", box(b"mvhd", bytes(12) + (100).to_bytes(4)), trak)
     path = tmp_path / "sample_a.mp4"
     path.write_bytes(moov)
     return read_tracks(path, read_boxes(path))
@@ -31,7 +40,8 @@ def test_reads_tables(tmp_path):
     assert (track.kind, track.timescale, track.chunks) == ("vide", 1000, 2)
     assert (track.seek_points, track.largest_seek_gap) == (2, 3)
     assert track.sample_times() == [0, 0.01, 0.02, 0.04, 0.06]
-    assert "5 samples, 2 chunks, 2 seek points (largest gap 3 samples), 2 timing entries" in str(track)
+    assert "5 samples, 2 chunks, 2 seek points (largest gap 3 samples), " in str(track)
+    assert "2 timing entries at 1000 ticks per second, durations: 10, 20" in str(track)
 
 
 def test_reads_64_bit_tables(tmp_path):
@@ -45,8 +55,34 @@ def test_every_sample_is_a_seek_point_without_a_table(tmp_path):
     assert (track.seek_points, track.largest_seek_gap) == (4, 1)
 
 
-def test_rejects_bad_header(tmp_path):
+def test_sample_times_include_offsets_and_edit_list(tmp_path):
+    timing, offsets = table(b"stts", ">II", (3, 10)), table(b"ctts", ">Ii", (1, 20), (1, 40), (1, -10))
+    # Half a second of nothing (at 100 ticks per second), then skip the first 20 ms.
+    edits = box(b"edts", table(b"elst", ">Iii", (50, -1, 1), (100, 20, 1)))
+    [track] = read(tmp_path, timing, offsets, edits=edits)
+    assert track.sample_times() == pytest.approx([0.5, 0.53, 0.49])
+
+
+def test_reads_boxes_with_64_bit_size(tmp_path):
+    [track] = read(tmp_path, table(b"stts", ">II", (2, 10)), outer=large_box)
+    assert track.timing == [(2, 10)]
+
+
+@pytest.mark.parametrize(
+    "stbl",
+    [
+        box(b"stss", bytes(4), (2).to_bytes(4), (1).to_bytes(4)),
+        (99).to_bytes(4) + b"stss" + bytes(8),
+    ],
+    ids=["fewer-rows-than-declared", "longer-than-its-parent"],
+)
+def test_rejects_cut_off_tables(tmp_path, stbl):
+    with pytest.raises(StreamfixError, match="bad header"):
+        read(tmp_path, stbl)
+
+
+def test_rejects_missing_boxes(tmp_path):
     path = tmp_path / "sample_a.mp4"
-    path.write_bytes(box(b"moov", box(b"trak")))
+    path.write_bytes(box(b"moov", box(b"mvhd", TIMESCALE), box(b"trak")))
     with pytest.raises(StreamfixError, match="bad header"):
         read_tracks(path, read_boxes(path))
