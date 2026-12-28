@@ -9,7 +9,19 @@ from tempfile import TemporaryDirectory
 
 from .detect import HEADER_LIMIT, Action, Video, decide, describe_streams, read_video
 from .errors import StreamfixError
-from .fixes import count_other_tracks, faststart, free_output_path, regroup, retime, verify, verify_timing
+from .fixes import (
+    count_other_tracks,
+    faststart,
+    free_output_path,
+    reencode_cpu,
+    reencode_gpu,
+    regroup,
+    retime,
+    verify,
+    verify_seek_gap,
+    verify_seek_points,
+    verify_timing,
+)
 from .report import Report
 
 # Tried in order until the header is small enough.
@@ -48,7 +60,7 @@ def note(result: dict, label: str, text: str) -> None:
     line(label, text, YELLOW)
 
 
-def process(path: Path, check: bool, report: Report, result: dict) -> None:
+def process(path: Path, args: argparse.Namespace, report: Report, result: dict) -> None:
     """Diagnose and fix one video. Fills `result`, which --json prints."""
     if not path.is_file():
         raise StreamfixError("File not found.")
@@ -64,21 +76,25 @@ def process(path: Path, check: bool, report: Report, result: dict) -> None:
 
     action = decide(header)
     result["cause"] = CAUSES.get(action)
-    if action is Action.NONE:
+    if args.fps30:
+        apply = reencode_cpu if args.cpu else reencode_gpu
+        fix(video, [("30 fps", "re-encode, this can take long", apply)], report, result)
+    elif action is Action.NONE:
         print()
         line("Result", "No known issue found. If it still won't play, run the debug skill on the report.", GREEN)
         report.add("No known issue found.")
         save_report(report, result)
-    elif check:
+    elif args.check:
         print()
         problem = "is too big" if header.too_big else "is at the end"
         line("Result", f"The header {problem}. Run again without --check to fix it.", YELLOW)
     else:
-        fix(video, action, report, result)
+        fix(video, FIXES[action], report, result)
 
 
-def fix(video: Video, action: Action, report: Report, result: dict) -> None:
-    for label, description, apply in FIXES[action]:
+def fix(video: Video, steps: list, report: Report, result: dict) -> None:
+    for label, description, apply in steps:
+        reencoded = apply in (reencode_gpu, reencode_cpu)
         line(label, f"{description}... ", end="")
         try:
             # Beside the original, so the final move stays on one drive.
@@ -86,10 +102,14 @@ def fix(video: Video, action: Action, report: Report, result: dict) -> None:
                 target = Path(folder, "out.mp4")
                 apply(video, target, report)
                 copy = verify(video, target, report)
+                if reencoded:
+                    verify_seek_gap(video, copy)
+                else:
+                    verify_seek_points(video, copy)
                 if apply is retime:
                     verify_timing(video, copy, report)
                 if not copy.header.too_big:
-                    saved = target.rename(free_output_path(video.path))
+                    saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_fixed"))
         except (StreamfixError, OSError):
             print("failed\n")
             raise
@@ -99,7 +119,9 @@ def fix(video: Video, action: Action, report: Report, result: dict) -> None:
         print(f"{mb(copy.header.size)}, still too big")
     else:
         print()
-        raise StreamfixError("Could not fix without re-encoding.")
+        if reencoded:
+            raise StreamfixError("The header is still too big at 30 fps.")
+        raise StreamfixError("Could not fix without re-encoding. You can try --30fps.")
 
     result.update(fix=label, output=str(saved), copy=copy.summary())
     line("Saved", saved.name, GREEN)
@@ -111,10 +133,10 @@ def fix(video: Video, action: Action, report: Report, result: dict) -> None:
         note(result, "Check", "Audio sync near the end of the copy.")
 
 
-def handle(path: Path, check: bool, result: dict) -> int:
+def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
     report = Report(path)
     try:
-        process(path, check, report, result)
+        process(path, args, report, result)
     except (StreamfixError, OSError) as error:
         result["error"] = str(error)
         line("Failed", str(error), RED, file=sys.stderr)
@@ -131,9 +153,14 @@ def main() -> int:
         description="Fix an MP4 that won't stream in Telegram Desktop. The original is never changed.",
     )
     parser.add_argument("video", type=Path, help="the MP4 file to fix")
-    parser.add_argument("--check", action="store_true", help="only find the cause, don't write a fixed copy")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="only find the cause, don't write a fixed copy")
+    mode.add_argument("--30fps", dest="fps30", action="store_true", help="re-encode to 30 fps on an Nvidia GPU")
+    parser.add_argument("--cpu", action="store_true", help="with --30fps: use the CPU instead (very slow)")
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
     args = parser.parse_args()
+    if args.cpu and not args.fps30:
+        parser.error("--cpu only works together with --30fps")
 
     if os.name == "nt" and sys.stdout.isatty():
         os.system("")  # turns on colour support in the older Windows console
@@ -145,10 +172,10 @@ def main() -> int:
     keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error")
     result: dict = dict.fromkeys(keys) | {"notes": []}
     if not args.json:
-        return handle(video, args.check, result)
+        return handle(video, args, result)
     try:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            return handle(video, args.check, result)
+            return handle(video, args, result)
     except Exception as error:
         result["error"] = repr(error)
         raise

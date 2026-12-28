@@ -6,12 +6,21 @@ from tg_streamfix.errors import StreamfixError
 from tg_streamfix.report import Report
 from tg_streamfix.tracks import Track
 
-VIDEO = {"codec_type": "video", "codec_name": "hevc", "duration": "60.0"}
+VIDEO = {
+    "codec_type": "video",
+    "codec_name": "hevc",
+    "id": "0x1",
+    "duration": "60.0",
+    "disposition": {"attached_pic": 0},
+}
+COVER = {"codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}, "id": "0x0"}
+THUMBNAIL = COVER | {"id": "0x2"}  # for chapters: unlike cover art, it has a track
 AUDIO = {"codec_type": "audio", "codec_name": "aac", "duration": "60.0"}
+FPS_60 = {"r_frame_rate": "60/1", "avg_frame_rate": "60/1"}
 
 
-def track(kind="vide", timing=((100, 10),), offsets=(), start=0, has_cuts=False, seek_points=5):
-    return Track(kind, 1000, list(timing), list(offsets), start, has_cuts, 1, 1, seek_points, largest_seek_gap=20)
+def track(kind="vide", timing=((100, 10),), offsets=(), start=0, has_cuts=False, seek_points=5, gap=20):
+    return Track(kind, 1000, list(timing), list(offsets), start, has_cuts, 1, 1, seek_points, largest_seek_gap=gap)
 
 
 def video(tmp_path, streams=(VIDEO, AUDIO), tracks=(track(), track("soun")), at_start=True):
@@ -20,7 +29,10 @@ def video(tmp_path, streams=(VIDEO, AUDIO), tracks=(track(), track("soun")), at_
 
 def verify(monkeypatch, tmp_path, **copy):
     monkeypatch.setattr(fixes, "read_video", lambda path, report: video(tmp_path, **copy))
-    return fixes.verify(video(tmp_path), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+    source = video(tmp_path)
+    result = fixes.verify(source, tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+    fixes.verify_seek_points(source, result)
+    return result
 
 
 def test_accepts_reordered_tracks_and_small_duration_change(monkeypatch, tmp_path):
@@ -71,3 +83,62 @@ def test_rejects_changed_timing(tmp_path, changed, message):
 def test_retime_refuses_untested_videos(tmp_path, streams, message):
     with pytest.raises(StreamfixError, match=message):
         fixes.retime(video(tmp_path, streams=streams), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+
+
+def test_rejects_reencoded_copy_with_few_seek_points(tmp_path):
+    source = video(tmp_path, streams=[COVER, VIDEO, AUDIO])
+    fixes.verify_seek_gap(source, video(tmp_path, tracks=[track("soun", gap=1), track(gap=60)]))
+    with pytest.raises(StreamfixError, match="up to 61 frames apart"):
+        fixes.verify_seek_gap(source, video(tmp_path, tracks=[track(gap=61)]))
+
+
+def test_checks_seek_points_of_every_video_track(tmp_path):
+    thumbnail, long_gap = track(seek_points=1, gap=1), track(gap=250)
+    source = video(tmp_path, streams=[THUMBNAIL, VIDEO, VIDEO], tracks=[thumbnail, long_gap, long_gap])
+    fixes.verify_seek_gap(source, video(tmp_path, tracks=[thumbnail, track(gap=60), long_gap]))
+    with pytest.raises(StreamfixError, match="up to 61 frames apart"):
+        fixes.verify_seek_gap(source, video(tmp_path, tracks=[thumbnail, track(gap=61), long_gap]))
+    with pytest.raises(StreamfixError, match="copied video track has 1 of 5 seek points"):
+        fixes.verify_seek_gap(source, video(tmp_path, tracks=[thumbnail, track(gap=60), track(seek_points=1)]))
+
+
+@pytest.mark.parametrize("reencode", [fixes.reencode_cpu, fixes.reencode_gpu])
+@pytest.mark.parametrize(
+    ("streams", "message"),
+    [
+        ([AUDIO], "no video track"),
+        ([AUDIO, COVER], "no video track"),
+        ([VIDEO | {"r_frame_rate": "30/1", "avg_frame_rate": "30/1"}], "already 30 fps"),
+        ([VIDEO | {"r_frame_rate": "25/1", "avg_frame_rate": "0/0"}], "already 30 fps"),
+        ([VIDEO | FPS_60], "bitrate of the video is unknown"),
+        # starts at 30 fps and goes on at 60
+        ([VIDEO | {"r_frame_rate": "30/1", "avg_frame_rate": "45/1"}], "bitrate of the video is unknown"),
+    ],
+)
+def test_reencode_refuses(monkeypatch, tmp_path, reencode, streams, message):
+    monkeypatch.setattr(fixes, "run", lambda *args: pytest.fail("ran a tool"))
+    with pytest.raises(StreamfixError, match=message):
+        reencode(video(tmp_path, streams=streams), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+
+
+@pytest.mark.parametrize("missing", ["ffmpeg", "MP4Box"])
+def test_missing_tool_is_not_blamed_on_the_gpu(monkeypatch, tmp_path, missing):
+    def find(tool):
+        if tool == missing:
+            raise StreamfixError(f"{tool} not found.")
+
+    monkeypatch.setattr(fixes, "find", find)
+    monkeypatch.setattr(fixes, "run", lambda *args: pytest.fail("ran a tool"))
+    source = video(tmp_path, streams=[VIDEO | FPS_60 | {"bit_rate": "1000"}])
+    with pytest.raises(StreamfixError, match=f"{missing} not found"):
+        fixes.reencode_gpu(source, tmp_path / "out.mp4", Report(source.path))
+
+
+def test_reencode_skips_cover_art(monkeypatch, tmp_path):
+    commands = []
+    monkeypatch.setattr(fixes, "find", lambda tool: tool)
+    monkeypatch.setattr(fixes, "run", lambda step, tool, args, report: commands.append(args))
+    source = video(tmp_path, streams=[COVER, VIDEO | FPS_60 | {"bit_rate": "1000"}])
+    fixes.reencode_cpu(source, tmp_path / "out.mp4", Report(source.path))
+    assert commands[0][commands[0].index("-c:v:1") + 1] == "libx265"
+    assert "-c:v:0" not in commands[0]
