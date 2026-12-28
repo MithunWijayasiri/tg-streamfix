@@ -29,6 +29,13 @@ Fix 2      regroup... 7.0 MB, OK
 Saved      sample_b_fixed.mp4
 ```
 
+Options:
+
+| Option | Effect |
+| --- | --- |
+| `--check` | Only find the cause, write no video |
+| `--json` | Print the result as JSON, for scripts and AI agents |
+
 | Problem | Fix |
 | --- | --- |
 | Header at the end | Fix 1 moves it to the start |
@@ -40,6 +47,8 @@ The copy is saved next to the original. Before saving, tg-streamfix checks that 
 ## Reports
 
 If a fix fails or no known issue is found, a report is saved in `%LOCALAPPDATA%\tg-streamfix\reports`. It holds technical details about the video and the commands that were run. File names, folder paths and metadata tags are left out.
+
+If you use Claude Code, the `debug-video` skill in this repo helps to find the cause from there.
 
 ## License
 

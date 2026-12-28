@@ -39,6 +39,10 @@ class Video(NamedTuple):
     streams: list[dict]
     tracks: list[Track]
 
+    def summary(self) -> dict:
+        header = {**self.header._asdict(), "limit": HEADER_LIMIT, "too_big": self.header.too_big}
+        return {"header": header, "streams": self.streams, "tracks": [t.summary() for t in self.tracks]}
+
 
 def read_video(path: Path, report: Report) -> Video:
     boxes = read_boxes(path)
@@ -46,7 +50,7 @@ def read_video(path: Path, report: Report) -> Video:
     header = find_header(boxes)
     streams = read_streams(path, report)
     tracks = read_tracks(path, boxes)
-    report.add("\n".join(map(str, tracks)))
+    report.add("\n".join(json.dumps(t.summary()) for t in tracks))
     return Video(path, header, streams, tracks)
 
 

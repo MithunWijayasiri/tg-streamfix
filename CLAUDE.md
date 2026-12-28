@@ -9,6 +9,7 @@ pip install -e ".[dev]"
 mypy src
 pytest
 tg-streamfix sample_a.mp4
+tg-streamfix sample_a.mp4 --check --json
 ```
 
 ## Layout
@@ -19,8 +20,9 @@ tg-streamfix sample_a.mp4
 - `src/tg_streamfix/fixes.py`: Fix 1 to 3, checks on the fixed copy, output names
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box
 - `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
-- `src/tg_streamfix/cli.py`: arguments, terminal output
+- `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result
 - `src/tg_streamfix/errors.py`: `StreamfixError`, message shown to user as is, exit code 1
+- `.claude/skills/debug-video/SKILL.md`: how to find a new cause; new failure type → update detector, tests and skill
 - `.github/workflows/ci.yml`: `mypy` and `pytest` on every PR and push to `main`; FFmpeg and MP4Box pinned by URL and checksum; a skipped test fails the run
 
 ## Rules
