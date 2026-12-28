@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 license = "MIT"
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["mypy", "pytest"]
 
 [project.scripts]
 tg-streamfix = "tg_streamfix.cli:main"
