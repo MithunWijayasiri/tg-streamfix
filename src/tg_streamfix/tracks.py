@@ -1,0 +1,118 @@
+import struct
+from itertools import accumulate, chain, islice, pairwise, repeat
+from pathlib import Path
+from typing import NamedTuple
+
+from .boxes import Box
+from .errors import StreamfixError
+
+
+class Track(NamedTuple):
+    kind: str  # "vide", "soun" and so on
+    timescale: int  # ticks per second
+    timing: list[tuple[int, int]]  # (number of samples, ticks each one lasts)
+    offsets: list[tuple[int, int]]  # (number of samples, ticks between decoding and showing)
+    start: float  # seconds the edit list moves the whole track
+    has_cuts: bool  # the edit list does more than that, so sample_times() is wrong
+    chunks: int
+    seek_points: int
+    largest_seek_gap: int  # samples
+
+    def sample_times(self) -> list[float]:
+        """Time each sample is shown or played, in seconds from the start of the video."""
+        decoded = accumulate(expand(self.timing), initial=0)
+        offsets = chain(expand(self.offsets), repeat(0))
+        samples = sum(count for count, _ in self.timing)
+        return [self.start + (t + offset) / self.timescale for t, offset in islice(zip(decoded, offsets), samples)]
+
+    def __str__(self) -> str:
+        durations = sorted({duration for _, duration in self.timing})
+        shown = ", ".join(map(str, durations[:10])) + (", ..." if len(durations) > 10 else "")
+        return (
+            f"{self.kind}: {sum(count for count, _ in self.timing)} samples, {self.chunks} chunks, "
+            f"{self.seek_points} seek points (largest gap {self.largest_seek_gap} samples), "
+            f"moved {self.start:.4f} s by edit list, "
+            f"{len(self.timing)} timing entries at {self.timescale} ticks per second, durations: {shown}"
+        )
+
+
+def read_tracks(path: Path, boxes: list[Box]) -> list[Track]:
+    """Read the header tables that decide how big the header is and where playback can start."""
+    moov = next(b for b in boxes if b.type == "moov")
+    with path.open("rb") as f:
+        f.seek(moov.offset)
+        header = f.read(moov.size)
+    try:
+        [(_, body)] = children(header)
+        movie_timescale = read_timescale(dict(children(body))[b"mvhd"])
+        return [read_track(trak, movie_timescale) for kind, trak in children(body) if kind == b"trak"]
+    except (KeyError, struct.error):
+        raise StreamfixError("Not a valid MP4, or the file is incomplete (bad header).") from None
+
+
+def read_track(trak: bytes, movie_timescale: int) -> Track:
+    boxes = dict(children(trak))
+    mdia = dict(children(boxes[b"mdia"]))
+    stbl = dict(children(dict(children(mdia[b"minf"]))[b"stbl"]))
+    timescale = read_timescale(mdia[b"mdhd"])
+    timing = table(stbl, b"stts", ">II")
+    offsets = table(stbl, b"ctts", ">Ii")
+    chunks = table(stbl, b"stco", ">I") or table(stbl, b"co64", ">Q")
+    samples = sum(count for count, _ in timing)
+    if b"stss" in stbl:
+        keys = [n for (n,) in table(stbl, b"stss", ">I")]
+        seek_points = len(keys)
+        largest_gap = max((b - a for a, b in pairwise([*keys, samples + 1])), default=0)
+    else:  # playback can start at every sample
+        seek_points, largest_gap = samples, min(samples, 1)
+    start, has_cuts = read_edits(dict(children(boxes.get(b"edts", b""))), timescale, movie_timescale)
+    kind = mdia[b"hdlr"][8:12].decode("latin-1")
+    return Track(kind, timescale, timing, offsets, start, has_cuts, len(chunks), seek_points, largest_gap)
+
+
+def read_timescale(body: bytes) -> int:
+    return struct.unpack_from(">I", body, 20 if body[:1] == b"\1" else 12)[0]
+
+
+def read_edits(edts: dict[bytes, bytes], timescale: int, movie_timescale: int) -> tuple[float, bool]:
+    """Leading empty edits delay the track. The first real edit skips its beginning. Any after that are cuts."""
+    start = 0.0
+    row = ">Qqi" if edts.get(b"elst", b"")[:1] == b"\1" else ">Iii"
+    edits = table(edts, b"elst", row)
+    for i, (duration, media_time, _) in enumerate(edits, 1):
+        if media_time >= 0:
+            return start - media_time / timescale, i < len(edits)
+        start += duration / movie_timescale
+    return start, False
+
+
+def children(data: bytes):
+    """Yield the type and body of each box inside another box."""
+    offset = 0
+    while offset + 8 <= len(data):
+        size, kind = struct.unpack_from(">I4s", data, offset)
+        body = 8
+        if size == 1:  # real size is in the 64-bit field after the type
+            size = struct.unpack_from(">Q", data, offset + 8)[0]
+            body = 16
+        elif size == 0:  # box runs to the end
+            size = len(data) - offset
+        if size < body or offset + size > len(data):
+            raise struct.error
+        yield kind, data[offset + body : offset + size]
+        offset += size
+
+
+def expand(runs: list[tuple[int, int]]):
+    return chain.from_iterable(repeat(value, count) for count, value in runs)
+
+
+def table(boxes: dict[bytes, bytes], kind: bytes, row: str) -> list[tuple]:
+    if kind not in boxes:
+        return []
+    body = boxes[kind]
+    count = struct.unpack_from(">I", body, 4)[0]
+    end = 8 + count * struct.calcsize(row)
+    if end > len(body):
+        raise struct.error
+    return list(struct.iter_unpack(row, body[8:end]))

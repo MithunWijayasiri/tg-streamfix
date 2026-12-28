@@ -7,7 +7,10 @@ from tg_streamfix.boxes import read_boxes
 from tg_streamfix.cli import FIXES, main
 from tg_streamfix.detect import Action, find_header
 from tg_streamfix.errors import StreamfixError
+from tg_streamfix.fixes import interleave
+from tg_streamfix.report import Report
 from tg_streamfix.tools import GPAC_FOLDER
+from tg_streamfix.tracks import read_tracks
 
 
 def run(monkeypatch, path) -> int:
@@ -87,6 +90,49 @@ def test_fix_2(monkeypatch, tmp_path, capsys):
     assert path.read_bytes() == original
 
 
+def make_uneven_video(folder):
+    """HEVC and AAC where every second frame is 1 ms late, with open GOP seek points."""
+    even, path = folder / "even.mp4", folder / NAME
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60000/1001:duration=5"]
+        + ["-f", "lavfi", "-i", "sine=duration=5", "-c:v", "libx265", "-preset", "ultrafast"]
+        + ["-x265-params", "log-level=error:keyint=30:bframes=3:open-gop=1", "-c:a", "aac", str(even)],
+        check=True,
+    )
+    late = r"setts=pts=PTS+mod(N\,2)*90:dts=DTS+mod(N\,2)*90"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(even), "-c", "copy", "-video_track_timescale", "90000"]
+        + ["-bsf:v", late, str(path)],
+        check=True,
+    )
+    even.unlink()
+    return path
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_fix_3(monkeypatch, tmp_path, tmp_path_factory, capsys):
+    path = make_uneven_video(tmp_path)
+    original = path.read_bytes()
+    regrouped = tmp_path_factory.mktemp("regrouped") / "out.mp4"
+    interleave(path, regrouped, Report(path))
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", header_size(regrouped))
+    assert run(monkeypatch, path) == 0
+    out = capsys.readouterr().out
+    assert "Fix 2      regroup... 0.0 MB, still too big\nFix 3      retime... 0.0 MB, OK" in out
+    assert "Check      Audio sync" in out
+
+    fixed = tmp_path / f"{path.stem}_fixed.mp4"
+    assert sorted(tmp_path.iterdir()) == sorted([path, fixed])
+    before, after = (next(t for t in read_tracks(p, read_boxes(p)) if t.kind == "vide") for p in (path, fixed))
+    assert len(before.timing) > 200
+    assert after.timescale == 60000
+    assert after.timing[0][1] == 1001
+    assert len(after.timing) <= 2  # the last frame may differ
+    assert after.seek_points == before.seek_points > 1
+    assert path.read_bytes() == original
+
+
 @needs_ffmpeg
 @needs_mp4box
 def test_still_too_big(monkeypatch, tmp_path, capsys, reports):
@@ -95,7 +141,7 @@ def test_still_too_big(monkeypatch, tmp_path, capsys, reports):
     assert run(monkeypatch, path) == 1
     captured = capsys.readouterr()
     assert "still too big" in captured.out
-    assert "Failed     The header is still too big" in captured.err
+    assert "Failed     Cannot rebuild safely: it needs exactly one video and one audio track." in captured.err
     assert list(tmp_path.iterdir()) == [path]
     report = (reports / "report-1.txt").read_text("utf-8")
     assert "MP4Box" in report
@@ -110,7 +156,7 @@ def test_fix_fails(monkeypatch, tmp_path, capsys, reports):
         raise StreamfixError("Moving the header failed.")
 
     path = make_video(tmp_path)
-    monkeypatch.setitem(FIXES, Action.FASTSTART, ("Fix 1", "move header to start", fail))
+    monkeypatch.setitem(FIXES, Action.FASTSTART, [("Fix 1", "move header to start", fail)])
     assert run(monkeypatch, path) == 1
     assert "move header to start... failed" in capsys.readouterr().out
     assert list(tmp_path.iterdir()) == [path]
@@ -142,7 +188,7 @@ def test_unreadable_file(monkeypatch, tmp_path, capsys):
 
     path = tmp_path / "sample_a.mp4"
     path.touch()
-    monkeypatch.setattr("tg_streamfix.cli.read_boxes", deny)
+    monkeypatch.setattr("tg_streamfix.detect.read_boxes", deny)
     assert run(monkeypatch, path) == 1
     assert "Permission denied" in capsys.readouterr().err
 
