@@ -3,6 +3,7 @@
 import ctypes
 import math
 import msvcrt
+import os
 import re
 import shutil
 import sys
@@ -242,15 +243,20 @@ class Window(tools.Screen):
 
     def listen(self) -> None:
         """Queue what is dropped or typed, also during a fix."""
+        checked = ""
         while not self.closed:
             try:
                 text = self.keys.get(timeout=TYPING_PAUSE)
             except Empty:
                 # A dropped path has no Enter after it. One still being typed names no file yet.
-                videos = split_paths(self.typed)
-                if videos and all(Path(video).is_file() for video in videos):
-                    self.add(videos)
-                    self.typed = ""
+                # Checked once per change: a network path can take seconds.
+                if self.typed != checked:
+                    checked = self.typed
+                    videos = split_paths(checked)
+                    # Not Path.is_file(): before Python 3.14 it can raise, for example without access, and end this thread.
+                    if videos and all(os.path.isfile(video) for video in videos):
+                        self.add(videos)
+                        self.typed = checked = ""
                 self.draw()  # also when the window was resized
                 continue
             self.hold = True
@@ -270,10 +276,10 @@ class Window(tools.Screen):
             lines = self.page(size.columns - 1, size.lines)  # a full last column could wrap
             if self.closed or (size, lines) == self.shown:
                 return
-            self.shown = size, lines
             text = "\n".join("".join(f"\033[{color}m{part}" for part, color in line) + "\033[0m\033[K" for line in lines)
             self.out.write(f"\033[H{text}\033[J")
             self.out.flush()
+            self.shown = size, lines
 
     def page(self, width: int, height: int) -> list[Line]:
         rule: Line = [("─" * width, GREY)]
@@ -342,7 +348,7 @@ class Window(tools.Screen):
         left = height - 1  # the line that counts the others
         for i in order:
             if len(blocks[i]) > left:
-                break
+                continue
             shown.add(i)
             left -= len(blocks[i])
         lines = [line for i in sorted(shown) for line in blocks[i]]

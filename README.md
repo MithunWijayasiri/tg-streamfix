@@ -65,7 +65,7 @@ pip install .
 
 Drag videos into the window one at a time: on Windows 10 it takes only the first of several dragged together. To start with several, select them and drop them on the `tg-streamfix.exe` icon in Explorer.
 
-Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed or was cancelled, the window closes after 5 seconds. Press any key to keep it open.
+Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed or was cancelled, the window closes after 5 seconds. With `--check`, it also stays open if a problem was found. Press any key to keep it open.
 
 The exe window uses no options unless you start it with some, for example from a shortcut with `--30fps` added to its target. They then apply to every video in that window.
 

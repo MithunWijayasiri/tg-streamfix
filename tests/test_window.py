@@ -134,6 +134,22 @@ def test_typed_path_needs_enter(monkeypatch):
     assert seen == ["C:\\sample_a.mp4"]
 
 
+def test_unfinished_path_is_checked_once(monkeypatch):
+    checked = []
+
+    def isfile(path):
+        checked.append(path)
+        return False
+
+    monkeypatch.setattr("os.path.isfile", isfile)
+    shown = Window(lambda video, result: None)
+    shown.keys.put("C:\\sample_x")
+    end = time.monotonic() + 0.3
+    monkeypatch.setattr(shown, "draw", lambda: setattr(shown, "closed", time.monotonic() > end))
+    shown.listen()
+    assert checked == ["C:\\sample_x"]
+
+
 def test_goes_on_after_failures(monkeypatch):
     def handle(video, result):
         if video == "sample_a.mp4":
@@ -205,3 +221,13 @@ def test_long_queue_keeps_the_failed_and_the_current_video_in_view():
     text = text_of(shown)
     assert "sample_2.mp4 " in text and "sample_30.mp4 " in text and "sample_31.mp4 " in text
     assert "more not shown" in text
+
+
+def test_tall_result_does_not_hide_shorter_ones():
+    shown = Window(lambda video, result: None)
+    shown.add([f"sample_{i}.mp4" for i in range(20)])
+    for entry in shown.queue[:2]:
+        entry.state, entry.result["error"] = State.FAILED, "broken " * 90
+    text = text_of(shown)
+    assert "sample_1.mp4 " in text and "sample_0.mp4 " not in text
+    assert "sample_2.mp4 " in text
