@@ -69,6 +69,8 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
     mdia = dict(children(boxes[b"mdia"]))
     stbl = dict(children(dict(children(mdia[b"minf"]))[b"stbl"]))
     timescale = read_after_dates(mdia[b"mdhd"])
+    if not timescale:
+        raise struct.error
     timing = table(stbl, b"stts", ">II")
     if b"stsz" in stbl:
         timing = fit_timing(timing, struct.unpack_from(">I", stbl[b"stsz"], 8)[0])

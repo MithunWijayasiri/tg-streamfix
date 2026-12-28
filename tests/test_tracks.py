@@ -101,6 +101,11 @@ def test_rejects_cut_off_tables(tmp_path, stbl):
         read(tmp_path, stbl)
 
 
+def test_rejects_timescale_of_zero(tmp_path):
+    with pytest.raises(StreamfixError, match="bad header"):
+        read(tmp_path, table(b"stts", ">II", (2, 10)), mdhd=bytes(16))
+
+
 def test_rejects_missing_boxes(tmp_path):
     path = tmp_path / "sample_a.mp4"
     path.write_bytes(box(b"moov", box(b"mvhd", TIMESCALE), box(b"trak")))

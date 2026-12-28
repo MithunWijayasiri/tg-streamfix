@@ -49,11 +49,11 @@ def retime(source: Video, target: Path, report: Report) -> None:
     audio_frame = 1024 / (int(audio["sample_rate"]) * Fraction(audio["time_base"]))
 
     # A start between two ticks of the new timescale would make the copy's frame lengths round unevenly.
-    ticks = (1 / (timescale * Fraction(video["time_base"]))).numerator
+    tick = 1 / (timescale * Fraction(video["time_base"]))
 
     step = target.with_name("step.mp4")
     args = ["-v", "warning", "-i", str(source.path), *MAPS, "-c", "copy"]
-    args += ["-bsf:v", snap(video_frame, ticks), "-bsf:a", snap(audio_frame, 1)]
+    args += ["-bsf:v", snap(video_frame, tick), "-bsf:a", snap(audio_frame, Fraction(1))]
     args += ["-video_track_timescale", str(timescale)]
     # With FFmpeg's default movie timescale, MP4Box regroups only part of the file.
     run("Retiming", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report)
@@ -114,24 +114,26 @@ def check_gpu(report: Report) -> None:
 
 
 def video_bitrate(source: Video, video: dict) -> int:
-    """FFmpeg reports none when the header gives the video no length, so it is what the audio leaves of the file."""
+    """FFmpeg reports none when the header gives the video no length, so it is what other tracks leave of the file."""
     if "bit_rate" in video:
         return int(video["bit_rate"])
-    audios = [s for s in source.streams if s["codec_type"] == "audio"]
+    # Cover art has id 0x0 and never a bitrate.
+    others = [s for s in source.streams if s["codec_type"] in ("video", "audio") and s.get("id") != "0x0"]
+    others.remove(video)
     seconds = float(video.get("duration", 0))
-    if seconds and all("bit_rate" in s for s in audios):
-        bitrate = int(source.path.stat().st_size * 8 / seconds) - sum(int(s["bit_rate"]) for s in audios)
+    if seconds and all("bit_rate" in s for s in others):
+        bitrate = int(source.path.stat().st_size * 8 / seconds) - sum(int(s["bit_rate"]) for s in others)
         if bitrate > 0:
             return bitrate
     raise StreamfixError("Cannot re-encode: the bitrate of the video is unknown.")
 
 
-def snap(frame: Fraction, ticks: int) -> str:
+def snap(frame: Fraction, tick: Fraction) -> str:
     """FFmpeg filter that moves each packet to the nearest multiple of `frame`, given in the track's ticks.
 
-    The multiples count from the first decoding time, rounded to a multiple of `ticks`. Two packets never share a decoding slot. Gaps stay, so audio and video can't drift apart.
+    The multiples count from the first decoding time, rounded to a multiple of `tick`. Two packets never share a decoding slot. Gaps stay, so audio and video can't drift apart.
     """
-    start = f"round(STARTDTS/{ticks})*{ticks}"
+    start = f"round(STARTDTS/({tick}))*({tick})"
     slot = f"round((DTS-{start})/({frame}))"
     slot = rf"if(N\,max({slot}\,round((PREV_OUTDTS-{start})/({frame}))+1)\,0)"
     # Rounding PTS-DTS keeps frames in step through jittery timestamps. Near half a frame it can put two frames

@@ -141,6 +141,13 @@ def test_works_out_missing_video_bitrate(tmp_path):
     assert fixes.video_bitrate(source, VIDEO) == 9000
 
 
+def test_missing_video_bitrate_leaves_out_other_video_tracks(tmp_path):
+    second = VIDEO | {"id": "0x2", "bit_rate": "4000"}
+    source = video(tmp_path, streams=[VIDEO, second, AUDIO | {"bit_rate": "1000"}])
+    source.path.write_bytes(bytes(75_000))  # 10000 bit/s over 60 s
+    assert fixes.video_bitrate(source, VIDEO) == 5000
+
+
 def test_reencode_skips_cover_art(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(fixes, "find", lambda tool: tool)
