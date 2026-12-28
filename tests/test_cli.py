@@ -72,6 +72,12 @@ def test_own_window(monkeypatch, frozen, terminal, window, processes, waits):
     assert cli.own_window() is waits
 
 
+def test_closed_stdin_is_not_own_window(monkeypatch):
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.stdin", None)
+    assert cli.own_window() is False
+
+
 @pytest.mark.parametrize(
     ("args", "error", "code", "message"),
     [
