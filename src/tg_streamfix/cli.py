@@ -63,16 +63,16 @@ def save_report(report: Report, result: dict, file=None) -> None:
     try:
         path = report.save()
     except OSError as error:  # such as a folder without write access; the result still counts
-        note(result, "Note", f"Could not save a report beside the video: {error.strerror}")
+        note(result, "Note", f"Could not save a report beside the video: {error.strerror}", file=file)
         return
     result["report"] = str(path)
     line("Report", str(path), file=file)
 
 
-def note(result: dict, label: str, text: str) -> None:
+def note(result: dict, label: str, text: str, file=None) -> None:
     """A warning, printed and kept for --json."""
     result["notes"].append(text)
-    line(label, text, YELLOW)
+    line(label, text, YELLOW, file=file)
 
 
 def process(path: Path, args: argparse.Namespace, report: Report, result: dict) -> None:

@@ -250,6 +250,22 @@ def test_json_when_the_report_cannot_be_saved(monkeypatch, tmp_path, capsys):
     assert result["notes"] == ["Could not save a report beside the video: Permission denied"]
 
 
+def test_failure_when_the_report_cannot_be_saved(monkeypatch, tmp_path, capsys):
+    def fail(path, args, report, result):
+        report.add("read something")
+        raise StreamfixError("broken")
+
+    def denied(report):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(cli, "process", fail)
+    monkeypatch.setattr(Report, "save", denied)
+    assert run(monkeypatch, tmp_path / "sample_a.mp4") == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Could not save a report beside the video: Permission denied" in captured.err
+
+
 def test_json_crash(monkeypatch, tmp_path, capsys):
     def crash(*unused):
         raise ZeroDivisionError("boom")
