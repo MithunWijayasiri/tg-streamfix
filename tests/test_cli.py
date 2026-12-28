@@ -611,6 +611,38 @@ def test_retime_with_a_start_between_ticks_of_the_copy(tmp_path, rate):
     assert copy.sample_times() == pytest.approx(read_track(path, "vide").sample_times(), abs=0.001)
 
 
+def make_video_with_audio_times(folder, times):
+    even, path = make_h264_video(folder), folder / "sample_a.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(even), "-c", "copy", "-bsf:a", f"setts=ts={times}", str(path)], check=True
+    )
+    return path
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_retime_keeps_audio_that_would_drift(tmp_path):
+    path = make_video_with_audio_times(tmp_path, "N*1000")  # 24 samples closer than the 1024 in a packet
+    source = read_video(path, Report(path))
+    target = tmp_path / "out.mp4"
+    fixes.retime(source, target, Report(path))
+    fixes.verify_timing(source, fixes.verify(source, target, Report(path)), Report(path))
+    assert read_track(target, "soun").sample_times() == read_track(path, "soun").sample_times()
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_retime_evens_out_a_big_audio_table(monkeypatch, tmp_path):
+    path = make_video_with_audio_times(tmp_path, r"N*1024+mod(N\,2)")
+    source = read_video(path, Report(path))
+    monkeypatch.setattr(fixes, "AUDIO_TIMING_LIMIT", 100)
+    assert len(read_track(path, "soun").timing) > 100
+    target = tmp_path / "out.mp4"
+    fixes.retime(source, target, Report(path))
+    fixes.verify_timing(source, fixes.verify(source, target, Report(path)), Report(path))
+    assert len(read_track(target, "soun").timing) <= 2  # the last packet may differ
+
+
 @needs_ffmpeg
 @needs_mp4box
 def test_fix_1_goes_on_when_its_copy_is_too_big(monkeypatch, tmp_path, tmp_path_factory, capsys):
