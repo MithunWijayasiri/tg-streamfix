@@ -1,0 +1,16 @@
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+.claude/settings.local.json
+
+# Never commit videos or reports
+*.mp4
+*.mkv
+*.mov
+*.hevc
+*.aac
+reports/
+samples/
