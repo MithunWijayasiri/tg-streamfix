@@ -17,17 +17,17 @@ class Report:
             text = text.replace(secret, label)
         self._parts.append(text)
 
-    def save(self) -> str:
-        """Save under the next free number and return the path to show the user."""
+    def save(self) -> Path:
+        """Save under the next free number."""
         folder = Path(os.environ["LOCALAPPDATA"], "tg-streamfix", "reports")
         folder.mkdir(parents=True, exist_ok=True)
         i = 1
         while True:
-            name = f"report-{i}.txt"
+            path = folder / f"report-{i}.txt"
             try:
                 # Mode "x" fails on an existing file, so runs at the same time can't overwrite each other.
-                with (folder / name).open("x", encoding="utf-8") as f:
+                with path.open("x", encoding="utf-8") as f:
                     f.write("\n\n".join(self._parts) + "\n")
-                return rf"%LOCALAPPDATA%\tg-streamfix\reports\{name}"
+                return path
             except FileExistsError:
                 i += 1

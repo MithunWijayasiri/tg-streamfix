@@ -36,12 +36,13 @@ def read(tmp_path, *tables, mdhd=TIMESCALE, edits=b"", outer=box):
 def test_reads_tables(tmp_path):
     timing = table(b"stts", ">II", (2, 10), (3, 20))
     seek_points = table(b"stss", ">I", (1,), (3,))
-    [track] = read(tmp_path, timing, seek_points, table(b"stco", ">I", (0,), (9,)))
-    assert (track.kind, track.timescale, track.chunks) == ("vide", 1000, 2)
+    chunks = [table(b"stco", ">I", (0,), (9,)), table(b"stsc", ">III", (1, 3, 1), (2, 2, 1))]
+    [track] = read(tmp_path, timing, seek_points, *chunks)
+    assert (track.kind, track.timescale, track.chunks, track.chunk_groups) == ("vide", 1000, 2, 2)
     assert (track.seek_points, track.largest_seek_gap) == (2, 3)
     assert track.sample_times() == [0, 0.01, 0.02, 0.04, 0.06]
-    assert "5 samples, 2 chunks, 2 seek points (largest gap 3 samples), " in str(track)
-    assert "2 timing entries at 1000 ticks per second, durations: 10, 20" in str(track)
+    summary = track.summary()
+    assert (summary["samples"], summary["timing_entries"], summary["durations"]) == (5, 2, [10, 20])
 
 
 def test_reads_64_bit_tables(tmp_path):

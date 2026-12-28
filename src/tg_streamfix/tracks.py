@@ -15,6 +15,7 @@ class Track(NamedTuple):
     start: float  # seconds the edit list moves the whole track
     has_cuts: bool  # the edit list does more than that, so sample_times() is wrong
     chunks: int
+    chunk_groups: int  # table entries needed to say how many samples each chunk holds
     seek_points: int
     largest_seek_gap: int  # samples
 
@@ -25,15 +26,23 @@ class Track(NamedTuple):
         samples = sum(count for count, _ in self.timing)
         return [self.start + (t + offset) / self.timescale for t, offset in islice(zip(decoded, offsets), samples)]
 
-    def __str__(self) -> str:
+    def summary(self) -> dict:
+        """The numbers that explain header size and seeking. Uneven files can have many durations, so 10 are kept."""
         durations = sorted({duration for _, duration in self.timing})
-        shown = ", ".join(map(str, durations[:10])) + (", ..." if len(durations) > 10 else "")
-        return (
-            f"{self.kind}: {sum(count for count, _ in self.timing)} samples, {self.chunks} chunks, "
-            f"{self.seek_points} seek points (largest gap {self.largest_seek_gap} samples), "
-            f"moved {self.start:.4f} s by edit list, "
-            f"{len(self.timing)} timing entries at {self.timescale} ticks per second, durations: {shown}"
-        )
+        return {
+            "kind": self.kind,
+            "samples": sum(count for count, _ in self.timing),
+            "chunks": self.chunks,
+            "chunk_groups": self.chunk_groups,
+            "seek_points": self.seek_points,
+            "largest_seek_gap": self.largest_seek_gap,
+            "start": self.start,
+            "has_cuts": self.has_cuts,
+            "timescale": self.timescale,
+            "timing_entries": len(self.timing),
+            "distinct_durations": len(durations),
+            "durations": durations[:10],
+        }
 
 
 def read_tracks(path: Path, boxes: list[Box]) -> list[Track]:
@@ -58,6 +67,7 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
     timing = table(stbl, b"stts", ">II")
     offsets = table(stbl, b"ctts", ">Ii")
     chunks = table(stbl, b"stco", ">I") or table(stbl, b"co64", ">Q")
+    chunk_groups = len(table(stbl, b"stsc", ">III"))
     samples = sum(count for count, _ in timing)
     if b"stss" in stbl:
         keys = [n for (n,) in table(stbl, b"stss", ">I")]
@@ -67,7 +77,7 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
         seek_points, largest_gap = samples, min(samples, 1)
     start, has_cuts = read_edits(dict(children(boxes.get(b"edts", b""))), timescale, movie_timescale)
     kind = mdia[b"hdlr"][8:12].decode("latin-1")
-    return Track(kind, timescale, timing, offsets, start, has_cuts, len(chunks), seek_points, largest_gap)
+    return Track(kind, timescale, timing, offsets, start, has_cuts, len(chunks), chunk_groups, seek_points, largest_gap)
 
 
 def read_timescale(body: bytes) -> int:
