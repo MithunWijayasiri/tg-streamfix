@@ -20,6 +20,8 @@ winget install --id Gyan.FFmpeg
 winget install --id GPAC.GPAC
 ```
 
+If you use a terminal, open a new one afterwards. The old one won't find FFmpeg.
+
 Then download `tg-streamfix.exe` from the [Releases page](https://github.com/MithunWijayasiri/tg-streamfix/releases). You don't need Python.
 
 The exe is not signed, so Windows may warn you about an "unknown publisher" when you first run it.
@@ -87,7 +89,7 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 
 | Message | What to do |
 | --- | --- |
-| `FFmpeg not found` | Run `winget install --id Gyan.FFmpeg`, then reopen the terminal |
+| `FFmpeg not found` | Run `winget install --id Gyan.FFmpeg`, then close the window and try again in a new one |
 | `MP4Box not found` | Run `winget install --id GPAC.GPAC`, or install [GPAC](https://gpac.io) |
 | `the following arguments are required: video` | Drop a video on the exe instead of double-clicking it, or name one in the command |
 | `unrecognized arguments` | Put quotes around names with spaces. Give or drop one video at a time |
