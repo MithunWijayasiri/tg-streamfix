@@ -19,7 +19,7 @@ GPU_MISSING = "GPU encoding not available. Update the Nvidia driver, or run agai
 
 def faststart(source: Video, target: Path, report: Report) -> None:
     args = ["-v", "warning", "-i", str(source.path), *MAPS, "-c", "copy", "-movflags", "+faststart", str(target)]
-    run("Moving the header", "ffmpeg", args, report)
+    run("Moving the header", "ffmpeg", args, report, length(source))
 
 
 def regroup(source: Video, target: Path, report: Report) -> None:
@@ -27,7 +27,7 @@ def regroup(source: Video, target: Path, report: Report) -> None:
 
 
 def interleave(source: Path, target: Path, report: Report) -> None:
-    args = ["-noprog", "-tmp", str(target.parent), "-inter", "1000", str(source), "-out", str(target)]
+    args = ["-tmp", str(target.parent), "-inter", "1000", str(source), "-out", str(target)]
     run("Regrouping", "MP4Box", args, report)
 
 
@@ -56,7 +56,7 @@ def retime(source: Video, target: Path, report: Report) -> None:
     args += ["-bsf:v", snap(video_frame, ticks), "-bsf:a", snap(audio_frame, 1)]
     args += ["-video_track_timescale", str(timescale)]
     # With FFmpeg's default movie timescale, MP4Box regroups only part of the file.
-    run("Retiming", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report)
+    run("Retiming", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report, length(source))
     interleave(step, target, report)
 
 
@@ -96,8 +96,13 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     args += [f"-filter:{nth}", f"fps={fps}", f"-g:{nth}", str(SEEK_GAP), f"-tag:{nth}", "hvc1"]
     args += [f"-b:{nth}", str(bitrate), f"-maxrate:{nth}", str(bitrate * 2), f"-bufsize:{nth}", str(bitrate * 4)]
     # FFmpeg alone can store every audio packet separately, which keeps the header of long videos too big.
-    run("Re-encoding", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report)
+    run("Re-encoding", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report, length(source))
     interleave(step, target, report)
+
+
+def length(video: Video) -> float:
+    """Seconds, to measure progress against."""
+    return max((float(s.get("duration", 0)) for s in video.streams), default=0)
 
 
 def video_bitrate(source: Video, video: dict) -> int:

@@ -44,7 +44,30 @@ pip install .
 
 ## Use
 
-In a terminal. With the downloaded exe, type `.\tg-streamfix.exe` instead of `tg-streamfix`, in the folder that holds it:
+### The exe
+
+1. Open `tg-streamfix.exe`. A window appears and waits.
+2. Drag a video into the window, then press Enter.
+3. Watch the progress and read the result. Then drag in the next one, or close the window.
+
+```
+Drag a video here and press Enter. Close the window to quit.
+> "C:\Videos\sample b.mp4"
+Video      sample b.mp4
+Checking   header 11.1 MB, at end (limit 7 MB)
+           HEVC 10-bit, 59.93 fps, Opus
+Fix 2      regroup... [####------] 42%
+```
+
+Drag videos into the window one at a time: on Windows 10 it takes only the first of several dragged together. You can drag in several before pressing Enter, and more while it works. To start with several, select them and drop them on the `tg-streamfix.exe` icon in Explorer.
+
+Videos are done one after another, and a failure does not stop the others. The window never closes by itself. Ctrl+C cancels the current video.
+
+The exe window uses no options unless you start it with some, for example from a shortcut with `--30fps` added to its target. They then apply to every video in that window.
+
+### Terminal
+
+With the downloaded exe, type `.\tg-streamfix.exe` instead of `tg-streamfix`, in the folder that holds it:
 
 ```
 > tg-streamfix sample_b.mp4
@@ -56,11 +79,7 @@ Fix 2      regroup... 7.0 MB, OK
 Saved      sample_b_fixed.mp4
 ```
 
-### Drop a video on the exe
-
-Drop a video on `tg-streamfix.exe` in Explorer, read the result, then press Enter to close the window.
-
-Dropping takes one video at a time and uses no options. For options, use a terminal.
+A progress bar shows while FFmpeg or MP4Box works, but not when the output is piped or with `--json`.
 
 ### Options
 
@@ -90,8 +109,8 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 | --- | --- |
 | `FFmpeg not found` | Run `winget install --id Gyan.FFmpeg`, then reopen the terminal |
 | `MP4Box not found` | Run `winget install --id GPAC.GPAC`, or install [GPAC](https://gpac.io) |
-| `the following arguments are required: video` | Drop a video on the exe instead of double-clicking it, or name one in the command |
-| `unrecognized arguments` | Put quotes around names with spaces. Give or drop one video at a time |
+| `the following arguments are required: video` | Name a video in the command |
+| `unrecognized arguments` | Put quotes around names with spaces. In a terminal, give one video at a time |
 | `File not found` | Check the path |
 | `Unsupported file type` | Only `.mp4` files are handled |
 | `Not a valid MP4, or the file is incomplete` | The download is often cut off. Download the video again |

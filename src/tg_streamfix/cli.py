@@ -3,11 +3,15 @@ import ctypes
 import io
 import json
 import os
+import re
+import shutil
+import signal
 import sys
+import time
 import traceback
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 
 from .detect import HEADER_LIMIT, Action, Video, decide, describe_streams, read_video
 from .errors import StreamfixError
@@ -25,7 +29,7 @@ from .fixes import (
     verify_timing,
 )
 from .report import Report
-from .tools import find
+from .tools import find, status
 
 # Tried in order until the header is small enough.
 REGROUPING = [("Fix 2", "regroup", regroup), ("Fix 3", "retime", retime)]
@@ -38,6 +42,8 @@ FIXES = {
 CAUSES = {Action.FASTSTART: "header_at_end", Action.REGROUP: "header_too_big"}
 
 GREY, GREEN, YELLOW, RED = 90, 92, 93, 91
+
+PROMPT = "Drag a video here and press Enter. Close the window to quit.\n> "
 
 
 def paint(text: str, color: int | None, file) -> str:
@@ -71,7 +77,9 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
         raise StreamfixError("File not found.")
     if path.suffix.lower() != ".mp4":
         raise StreamfixError("Unsupported file type. Only MP4 is handled for now.")
-    video = read_video(path, report)
+    with status() as show:
+        show("Checking   reading the video...")
+        video = read_video(path, report)
     header = video.header
     result.update(video.summary())
 
@@ -101,6 +109,28 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
         fix(video, FIXES[action], report, result)
 
 
+@contextmanager
+def temporary_folder(parent: Path):
+    folder = Path(mkdtemp(dir=parent, prefix="tg-streamfix-"))
+    try:
+        yield folder
+    finally:
+        # A second Ctrl+C must not stop the cleanup.
+        handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            # Windows can keep the files of a tool stopped with Ctrl+C locked for a moment.
+            for _ in range(50):
+                try:
+                    shutil.rmtree(folder)
+                    break
+                except PermissionError:
+                    time.sleep(0.1)
+            else:
+                shutil.rmtree(folder)
+        finally:
+            signal.signal(signal.SIGINT, handler)
+
+
 def fix(video: Video, steps: list, report: Report, result: dict) -> None:
     for label, description, apply in steps:
         reencoded = apply in (reencode_gpu, reencode_cpu)
@@ -109,16 +139,18 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
         line(label, f"{description}... ", end="")
         try:
             # Beside the original, so the final move stays on one drive.
-            with TemporaryDirectory(dir=video.path.parent, prefix="tg-streamfix-") as folder:
-                target = Path(folder, "out.mp4")
+            with temporary_folder(video.path.parent) as folder:
+                target = folder / "out.mp4"
                 apply(video, target, report)
-                copy = verify(video, target, report)
-                if reencoded:
-                    verify_seek_gap(copy)
-                else:
-                    verify_seek_points(video, copy)
-                if apply is retime:
-                    verify_timing(video, copy, report)
+                with status() as show:
+                    show("checking the copy...")
+                    copy = verify(video, target, report)
+                    if reencoded:
+                        verify_seek_gap(copy)
+                    else:
+                        verify_seek_points(video, copy)
+                    if apply is retime:
+                        verify_timing(video, copy, report)
                 if not copy.header.too_big:
                     saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_fixed"))
         except (StreamfixError, OSError) as error:
@@ -177,19 +209,57 @@ def own_window() -> bool:
     return kernel32.GetConsoleProcessList(processes, len(processes)) == 2
 
 
+def split_paths(text: str) -> list[str]:
+    """The videos named on a typed line.
+
+    Explorer pastes a dropped path, in quotes if it has spaces, and several drops end up side by side.
+    """
+    # Neither a quote nor a second "X:\" can be part of a Windows path. A network path, "\\server\share", starts a new one
+    # after a space or an extension: elsewhere two backslashes can be part of one path.
+    parts = re.split(r"(?=[A-Za-z]:[\\/])|(?:(?<=\s)|(?<=\.\w{3})|(?<=\.\w{4}))(?=\\\\)", text.replace('"', ""))
+    return [path for part in parts if (path := part.strip())]
+
+
+def window(argv: list[str]) -> None:
+    """Fix the videos dropped on the exe, then each one dragged into its window, until the window is closed."""
+    options = [a for a in argv if a.startswith("-")]  # such as from a shortcut; they apply to every video
+    videos = [a for a in argv if not a.startswith("-")]
+    while True:
+        for video in videos:
+            line("Video", Path(video).name)
+            try:
+                run([video, *options])
+            except KeyboardInterrupt:
+                print()
+                line("Cancelled", "Nothing was saved.", YELLOW)
+            except SystemExit:
+                pass  # bad options; argparse has said why
+            except Exception:
+                traceback.print_exc()
+            print()
+        try:
+            videos = split_paths(input(PROMPT))
+        except EOFError:
+            return
+        except KeyboardInterrupt:
+            print()
+            videos = []
+
+
 def main() -> int:
+    if os.name == "nt" and sys.stdout.isatty():
+        os.system("")  # turns on colour support in the older Windows console
+    # File names may not fit the output's encoding. Line buffering keeps stdout and stderr in order.
+    sys.stdout.reconfigure(errors="replace", line_buffering=True)  # type: ignore[union-attr]
+    sys.stderr.reconfigure(errors="replace")  # type: ignore[union-attr]
     if not own_window():
-        return run()
-    try:
-        return run()
-    except Exception:
-        traceback.print_exc()  # now, or the window closes before it can be read
-        return 1
-    finally:
-        input("\nPress Enter to close.")
+        return run(sys.argv[1:])
+    window(sys.argv[1:])
+    return 0
 
 
-def run() -> int:
+def run(argv: list[str]) -> int:
+    """Handle one video, named in `argv` along with the options."""
     parser = argparse.ArgumentParser(
         prog="tg-streamfix",
         description="Fix an MP4 that won't stream in Telegram Desktop. The original is never changed.",
@@ -200,15 +270,9 @@ def run() -> int:
     mode.add_argument("--30fps", dest="fps30", action="store_true", help="re-encode to 30 fps on an Nvidia GPU")
     parser.add_argument("--cpu", action="store_true", help="with --30fps: use the CPU instead (very slow)")
     parser.add_argument("--json", action="store_true", help="print the result as JSON")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.cpu and not args.fps30:
         parser.error("--cpu only works together with --30fps")
-
-    if os.name == "nt" and sys.stdout.isatty():
-        os.system("")  # turns on colour support in the older Windows console
-    # File names may not fit the output's encoding. Line buffering keeps stdout and stderr in order.
-    sys.stdout.reconfigure(errors="replace", line_buffering=True)  # type: ignore[union-attr]
-    sys.stderr.reconfigure(errors="replace")  # type: ignore[union-attr]
 
     video = args.video.absolute()
     keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error")

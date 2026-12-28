@@ -109,7 +109,7 @@ def test_works_out_missing_video_bitrate(tmp_path):
 def test_reencode_skips_cover_art(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(fixes, "find", lambda tool: tool)
-    monkeypatch.setattr(fixes, "run", lambda step, tool, args, report: commands.append(args))
+    monkeypatch.setattr(fixes, "run", lambda step, tool, args, *unused: commands.append(args))
     source = video(tmp_path, streams=[COVER, VIDEO | {"r_frame_rate": "60/1", "bit_rate": "1000"}])
     fixes.reencode_cpu(source, tmp_path / "out.mp4", Report(source.path))
     assert commands[0][commands[0].index("-c:v:1") + 1] == "libx265"
