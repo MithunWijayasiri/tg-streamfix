@@ -61,11 +61,6 @@ def retime(source: Video, target: Path, report: Report) -> None:
 
 
 def reencode_gpu(source: Video, target: Path, report: Report) -> None:
-    test = ["-v", "error", "-f", "lavfi", "-i", "color=size=256x256:duration=0.1"]
-    try:
-        run("Checking the GPU", "ffmpeg", [*test, "-c:v", "hevc_nvenc", "-f", "null", "-"], report)
-    except StreamfixError:
-        raise StreamfixError(GPU_MISSING) from None
     encoder = ["hevc_nvenc", "-preset", "p5", "-rc", "vbr", "-spatial-aq", "1"]
     reencode(source, target, report, ["-hwaccel", "cuda"], encoder)
 
@@ -78,15 +73,17 @@ def reencode_cpu(source: Video, target: Path, report: Report) -> None:
 def reencode(source: Video, target: Path, report: Report, decoder: list[str], encoder: list[str]) -> None:
     """Encode the first video track again at 30 fps and about the same bitrate. Other tracks are copied."""
     videos = [s for s in source.streams if s["codec_type"] == "video"]
-    video = next((s for s in videos if not s["disposition"]["attached_pic"]), None)  # not cover art
-    if video is None:
-        raise StreamfixError("There is no video track to re-encode.")
+    video = main_video(source)
     rate = Fraction(video["r_frame_rate"])
+    average = video["avg_frame_rate"]  # 0/0 when unknown
     # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
-    if rate <= 30 and Fraction(video["avg_frame_rate"]) < 31:
+    if rate <= 30 and (average == "0/0" or Fraction(average) < 31):
         raise StreamfixError("The video is already 30 fps or lower.")
     bitrate = video_bitrate(source, video)
+    find("ffmpeg")  # or the GPU check would blame the GPU
     find("MP4Box")  # fail now, not after a long encode
+    if "hevc_nvenc" in encoder:
+        check_gpu(report)
     fps = "30000/1001" if rate.denominator == 1001 else "30"
 
     nth = f"v:{videos.index(video)}"  # cover art can come before the video
@@ -98,6 +95,22 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     # FFmpeg alone can store every audio packet separately, which keeps the header of long videos too big.
     run("Re-encoding", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report)
     interleave(step, target, report)
+
+
+def main_video(source: Video) -> dict:
+    """The first video track that is not cover art or a chapter thumbnail."""
+    for stream in source.streams:
+        if stream["codec_type"] == "video" and not stream["disposition"]["attached_pic"]:
+            return stream
+    raise StreamfixError("There is no video track to re-encode.")
+
+
+def check_gpu(report: Report) -> None:
+    test = ["-v", "error", "-f", "lavfi", "-i", "color=size=256x256:duration=0.1"]
+    try:
+        run("Checking the GPU", "ffmpeg", [*test, "-c:v", "hevc_nvenc", "-f", "null", "-"], report)
+    except StreamfixError:
+        raise StreamfixError(GPU_MISSING) from None
 
 
 def video_bitrate(source: Video, video: dict) -> int:
@@ -151,11 +164,19 @@ def verify_seek_points(source: Video, copy: Video) -> None:
         raise StreamfixError(f"The fixed copy was rejected: it has {kept} of {wanted} seek points.")
 
 
-def verify_seek_gap(copy: Video) -> None:
-    """A re-encoded copy has its own seek points, so their number can't be compared with the original."""
-    gap = next(t.largest_seek_gap for t in copy.tracks if t.kind == "vide")
-    if gap > SEEK_GAP:
-        raise StreamfixError(f"The fixed copy was rejected: its seek points are up to {gap} frames apart.")
+def verify_seek_gap(source: Video, copy: Video) -> None:
+    """The re-encoded track has its own seek points, so their number can't be compared with the original."""
+    # ffprobe also lists cover art as a video stream, but with id 0x0, as it has no track.
+    videos = [s for s in source.streams if s["codec_type"] == "video" and s["id"] != "0x0"]
+    reencoded = videos.index(main_video(source))
+    before, after = ([t for t in v.tracks if t.kind == "vide"] for v in (source, copy))
+    for i, (old, new) in enumerate(zip(before, after, strict=True)):
+        if i == reencoded and new.largest_seek_gap > SEEK_GAP:
+            gap = new.largest_seek_gap
+            raise StreamfixError(f"The fixed copy was rejected: its seek points are up to {gap} frames apart.")
+        if i != reencoded and new.seek_points < old.seek_points:
+            kept = f"{new.seek_points} of {old.seek_points}"
+            raise StreamfixError(f"The fixed copy was rejected: a copied video track has {kept} seek points.")
 
 
 def verify_timing(source: Video, copy: Video, report: Report) -> None:

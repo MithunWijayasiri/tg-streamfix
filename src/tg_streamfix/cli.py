@@ -114,7 +114,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
                 apply(video, target, report)
                 copy = verify(video, target, report)
                 if reencoded:
-                    verify_seek_gap(copy)
+                    verify_seek_gap(video, copy)
                 else:
                     verify_seek_points(video, copy)
                 if apply is retime:
@@ -166,7 +166,8 @@ def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
 
 def own_window() -> bool:
     """Whether the console window closes when the exe ends, as after dropping a video on it."""
-    if not (getattr(sys, "frozen", False) and sys.stdin.isatty() and sys.stdout.isatty()):
+    # stdin is None when a script starts the exe with it closed.
+    if not (getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
         return False
     kernel32 = ctypes.windll.kernel32
     # A CREATE_NO_WINDOW console passes isatty() but has no window, so nobody could press Enter.
