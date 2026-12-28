@@ -6,7 +6,8 @@ from tg_streamfix.errors import StreamfixError
 from tg_streamfix.report import Report
 from tg_streamfix.tracks import Track
 
-VIDEO = {"codec_type": "video", "codec_name": "hevc", "duration": "60.0"}
+VIDEO = {"codec_type": "video", "codec_name": "hevc", "duration": "60.0", "disposition": {"attached_pic": 0}}
+COVER = {"codec_type": "video", "codec_name": "mjpeg", "disposition": {"attached_pic": 1}}
 AUDIO = {"codec_type": "audio", "codec_name": "aac", "duration": "60.0"}
 
 
@@ -86,10 +87,23 @@ def test_rejects_reencoded_copy_with_few_seek_points(tmp_path):
     ("streams", "message"),
     [
         ([AUDIO], "no video track"),
-        ([VIDEO | {"r_frame_rate": "30/1"}], "already 30 fps"),
+        ([AUDIO, COVER], "no video track"),
+        ([VIDEO | {"r_frame_rate": "30/1", "avg_frame_rate": "30/1"}], "already 30 fps"),
         ([VIDEO | {"r_frame_rate": "60/1"}], "bitrate of the video is unknown"),
+        # starts at 30 fps and goes on at 60
+        ([VIDEO | {"r_frame_rate": "30/1", "avg_frame_rate": "45/1"}], "bitrate of the video is unknown"),
     ],
 )
 def test_reencode_refuses(tmp_path, streams, message):
     with pytest.raises(StreamfixError, match=message):
         fixes.reencode_cpu(video(tmp_path, streams=streams), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+
+
+def test_reencode_skips_cover_art(monkeypatch, tmp_path):
+    commands = []
+    monkeypatch.setattr(fixes, "find", lambda tool: tool)
+    monkeypatch.setattr(fixes, "run", lambda step, tool, args, report: commands.append(args))
+    source = video(tmp_path, streams=[COVER, VIDEO | {"r_frame_rate": "60/1", "bit_rate": "1000"}])
+    fixes.reencode_cpu(source, tmp_path / "out.mp4", Report(source.path))
+    assert commands[0][commands[0].index("-c:v:1") + 1] == "libx265"
+    assert "-c:v:0" not in commands[0]

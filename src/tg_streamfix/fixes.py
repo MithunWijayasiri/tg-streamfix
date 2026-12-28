@@ -73,11 +73,13 @@ def reencode_cpu(source: Video, target: Path, report: Report) -> None:
 
 def reencode(source: Video, target: Path, report: Report, decoder: list[str], encoder: list[str]) -> None:
     """Encode the first video track again at 30 fps and about the same bitrate. Other tracks are copied."""
-    video = next((s for s in source.streams if s["codec_type"] == "video"), None)
+    videos = [s for s in source.streams if s["codec_type"] == "video"]
+    video = next((s for s in videos if not s["disposition"]["attached_pic"]), None)  # not cover art
     if video is None:
         raise StreamfixError("There is no video track to re-encode.")
     rate = Fraction(video["r_frame_rate"])
-    if rate <= 30:
+    # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
+    if rate <= 30 and Fraction(video["avg_frame_rate"]) < 31:
         raise StreamfixError("The video is already 30 fps or lower.")
     if "bit_rate" not in video:
         raise StreamfixError("Cannot re-encode: the bitrate of the video is unknown.")
@@ -85,10 +87,12 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     bitrate = int(video["bit_rate"])
     fps = "30000/1001" if rate.denominator == 1001 else "30"
 
+    nth = f"v:{videos.index(video)}"  # cover art can come before the video
+
     step = target.with_name("step.mp4")
-    args = ["-v", "warning", *decoder, "-i", str(source.path), *MAPS, "-c", "copy", "-c:v:0", *encoder]
-    args += ["-filter:v:0", f"fps={fps}", "-g:v:0", str(SEEK_GAP), "-tag:v:0", "hvc1"]
-    args += ["-b:v:0", str(bitrate), "-maxrate:v:0", str(bitrate * 2), "-bufsize:v:0", str(bitrate * 4)]
+    args = ["-v", "warning", *decoder, "-i", str(source.path), *MAPS, "-c", "copy", f"-c:{nth}", *encoder]
+    args += [f"-filter:{nth}", f"fps={fps}", f"-g:{nth}", str(SEEK_GAP), f"-tag:{nth}", "hvc1"]
+    args += [f"-b:{nth}", str(bitrate), f"-maxrate:{nth}", str(bitrate * 2), f"-bufsize:{nth}", str(bitrate * 4)]
     # FFmpeg alone can store every audio packet separately, which keeps the header of long videos too big.
     run("Re-encoding", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report)
     interleave(step, target, report)
