@@ -1,6 +1,8 @@
 import json
 import shutil
+import signal
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -79,32 +81,168 @@ def test_closed_stdin_is_not_own_window(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("args", "error", "code", "message"),
+    ("text", "paths"),
     [
-        ([], None, 2, "required: video"),
-        (["sample_a.mp4"], None, 1, "File not found."),
-        (["sample_a.mp4"], RuntimeError("boom"), 1, "RuntimeError: boom"),
+        ("", []),
+        ("   ", []),
+        (r"C:\videos\sample_a.mp4", [r"C:\videos\sample_a.mp4"]),
+        (r'"C:\my videos\sample a.mp4" ', [r"C:\my videos\sample a.mp4"]),
+        (r'C:\sample_a.mp4"D:\my videos\b.mp4"C:/c.mp4', [r"C:\sample_a.mp4", r"D:\my videos\b.mp4", "C:/c.mp4"]),
+        (r"C:\sample_a.MOVC:\b.mp4 C:\c.mp4", [r"C:\sample_a.MOV", r"C:\b.mp4", r"C:\c.mp4"]),
+        ("sample_a.mp4", ["sample_a.mp4"]),
+        (r'"\\server\share\my videos\sample a.mp4"', [r"\\server\share\my videos\sample a.mp4"]),
+        (r"C:\videos\\sample_a.mp4", [r"C:\videos\\sample_a.mp4"]),
+        (
+            r'C:\sample_a.mp4\\server\share\b.mp4"\\server\my share\c.mp4" \\server\share\d.mp4',
+            [r"C:\sample_a.mp4", r"\\server\share\b.mp4", r"\\server\my share\c.mp4", r"\\server\share\d.mp4"],
+        ),
+        (r'"\\server\share\a.ts""\\server\share\b.mp4"', [r"\\server\share\a.ts", r"\\server\share\b.mp4"]),
     ],
-    ids=["no-video", "failure", "crash"],
+    ids=["empty", "spaces", "one", "quoted", "several", "no-separator", "no-drive", "network", "doubled", "mixed"]
+    + ["short-extension"],
 )
-def test_own_window_waits(monkeypatch, capsys, args, error, code, message):
-    def crash(*unused):
+def test_split_paths(text, paths):
+    assert cli.split_paths(text) == paths
+
+
+def in_own_window(monkeypatch, typed, *args):
+    """Run the exe's loop, typing each of `typed` at the prompt and then ending the input.
+
+    An exception in `typed` is raised at the prompt.
+    """
+    lines = iter(typed)
+
+    def read(prompt):
+        assert "Drag a video here" in prompt
+        try:
+            text = next(lines)
+        except StopIteration:
+            raise EOFError from None
+        if isinstance(text, BaseException):
+            raise text
+        return text
+
+    monkeypatch.setattr(cli, "own_window", lambda: True)
+    monkeypatch.setattr("builtins.input", read)
+    monkeypatch.setattr("sys.argv", ["tg-streamfix", *args])
+    assert main() == 0
+    assert next(lines, None) is None
+
+
+def test_window_goes_on_after_failures(monkeypatch, capsys):
+    in_own_window(monkeypatch, ["", r"C:\sample_b.mkvC:\sample_c.mp4"], r"C:\sample_a.mp4")
+    captured = capsys.readouterr()
+    assert [name in captured.out for name in ("sample_a.mp4", "sample_b.mkv", "sample_c.mp4")] == [True] * 3
+    assert captured.err.count("Failed     File not found.") == 3
+
+
+def test_window_stays_open_after_ctrl_c_at_the_prompt(monkeypatch, capsys):
+    in_own_window(monkeypatch, [KeyboardInterrupt(), r"C:\sample_a.mp4"])
+    assert "sample_a.mp4" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [(RuntimeError("boom"), "RuntimeError: boom"), (KeyboardInterrupt(), "Cancelled")],
+    ids=["crash", "ctrl-c"],
+)
+def test_window_goes_on_after_a_stopped_video(monkeypatch, capsys, error, shown):
+    seen = []
+
+    def stop(path, *unused):
+        seen.append(path.name)
         raise error
 
+    monkeypatch.setattr(cli, "handle", stop)
+    in_own_window(monkeypatch, [r"C:\sample_b.mp4"], r"C:\sample_a.mp4")
+    captured = capsys.readouterr()
+    assert seen == ["sample_a.mp4", "sample_b.mp4"]
+    assert shown in captured.out + captured.err
+
+
+def test_window_applies_its_options_to_every_video(monkeypatch, capsys):
     seen = []
-    monkeypatch.setattr(cli, "own_window", lambda: True)
-    monkeypatch.setattr("builtins.input", lambda prompt: seen.append((prompt, capsys.readouterr().err)))
-    monkeypatch.setattr("sys.argv", ["tg-streamfix", *args])
-    if error:
-        monkeypatch.setattr(cli, "handle", crash)
-    try:
-        result = main()
-    except SystemExit as stop:
-        result = stop.code
-    [(prompt, err)] = seen
-    assert result == code
-    assert "Press Enter to close." in prompt
-    assert message in err
+    monkeypatch.setattr(cli, "handle", lambda path, args, result: seen.append((path.name, args.check)))
+    in_own_window(monkeypatch, [r"C:\sample_b.mp4"], "--check", r"C:\sample_a.mp4")
+    assert seen == [("sample_a.mp4", True), ("sample_b.mp4", True)]
+
+
+def test_window_survives_bad_options(monkeypatch, capsys):
+    in_own_window(monkeypatch, [r"C:\sample_a.mp4"], "--cpu")
+    assert "--cpu only works together with --30fps" in capsys.readouterr().err
+
+
+def test_temporary_folder_waits_for_a_locked_file(monkeypatch, tmp_path):
+    remove, attempts = shutil.rmtree, []
+
+    def locked_once(folder):
+        attempts.append(folder)
+        if len(attempts) == 1:
+            raise PermissionError
+        remove(folder)
+
+    monkeypatch.setattr("shutil.rmtree", locked_once)
+    with pytest.raises(KeyboardInterrupt):
+        with cli.temporary_folder(tmp_path, {"notes": []}) as folder:
+            Path(folder, "out.mp4").write_bytes(b"partial")
+            raise KeyboardInterrupt
+    assert len(attempts) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def locked(folder):
+    raise PermissionError("locked")
+
+
+def test_folder_that_stays_locked_does_not_hide_ctrl_c(monkeypatch, tmp_path):
+    monkeypatch.setattr("shutil.rmtree", locked)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    result: dict = {"notes": []}
+    with pytest.raises(KeyboardInterrupt):
+        with cli.temporary_folder(tmp_path, result) as folder:
+            raise KeyboardInterrupt
+    assert folder.name in result["notes"][0]
+
+
+@needs_ffmpeg
+def test_folder_that_stays_locked_does_not_fail_a_saved_copy(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    monkeypatch.setattr("shutil.rmtree", locked)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] is None
+    assert Path(result["output"]).is_file()
+    assert "Could not remove the temporary folder" in result["notes"][0]
+
+
+def test_second_ctrl_c_does_not_stop_the_cleanup(monkeypatch, tmp_path):
+    remove = shutil.rmtree
+
+    def interrupted(folder):
+        signal.raise_signal(signal.SIGINT)
+        remove(folder)
+
+    monkeypatch.setattr("shutil.rmtree", interrupted)
+    handler = signal.getsignal(signal.SIGINT)
+    with pytest.raises(KeyboardInterrupt):
+        with cli.temporary_folder(tmp_path, {"notes": []}) as folder:
+            Path(folder, "out.mp4").write_bytes(b"partial")
+            raise KeyboardInterrupt
+    assert list(tmp_path.iterdir()) == []
+    assert signal.getsignal(signal.SIGINT) is handler
+
+
+@needs_ffmpeg
+def test_piped_output_has_no_progress(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    assert run(monkeypatch, path) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("Checking   header ")
+    assert "Fix 1      move header to start... 0.0 MB, OK\n" in out
+    # The name of the video holds a %, but it is in the "Saved" line only.
+    before_saved = out.split("Saved")[0]
+    assert not any(s in before_saved for s in ("\b", "%", "reading the video", "checking the copy"))
 
 
 @needs_ffmpeg

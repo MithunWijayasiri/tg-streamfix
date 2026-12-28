@@ -1,6 +1,9 @@
 import re
 import shutil
 import subprocess
+import sys
+from contextlib import contextmanager
+from threading import Thread
 
 from .errors import StreamfixError
 from .report import Report
@@ -22,14 +25,87 @@ def find(tool: str) -> str:
     return exe
 
 
-def run(step: str, tool: str, args: list[str], report: Report) -> str:
-    """Run a video tool and return its output. `step` names the work in the error message."""
-    result = subprocess.run(
-        [find(tool), *args], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace"
-    )
+def run(step: str, tool: str, args: list[str], report: Report, length: float = 0) -> str:
+    """Run a video tool and return its output. `step` names the work in the error message.
+
+    A terminal gets a progress bar from MP4Box, and from FFmpeg when `length`, the video's in seconds, is given.
+    """
+    progress = sys.stdout.isatty() and (tool == "MP4Box" or length > 0)
+    if tool == "MP4Box" and not progress:
+        args = ["-noprog", *args]
+    elif tool == "ffmpeg" and progress:
+        args = ["-progress", "pipe:1", "-nostats", *args]
+    command = [find(tool), *args]
+    pipe = subprocess.PIPE
+    with subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=pipe, stderr=pipe, encoding="utf-8", errors="replace"
+    ) as process:
+        try:
+            output, errors = watch(process, tool, length) if progress else process.communicate()
+        except BaseException:
+            # Ctrl+C: it must be gone before its files can be removed, and leaving the `with` doesn't wait for it.
+            process.kill()
+            process.wait()
+            raise
     # stdout stays out of the report: ffprobe prints metadata tags there.
-    messages = re.sub(r"\x1b\[[\d;]*m", "", result.stderr).strip()
-    report.add(f"{subprocess.list2cmdline([tool, *args])}\nexit code {result.returncode}\n{messages}".rstrip())
-    if result.returncode != 0:
+    messages = re.sub(r"\x1b\[[\d;]*m", "", errors).strip()
+    report.add(f"{subprocess.list2cmdline([tool, *args])}\nexit code {process.returncode}\n{messages}".rstrip())
+    if process.returncode != 0:
         raise StreamfixError(f"{step} failed. Details are in the report.")
-    return result.stdout
+    return output
+
+
+def watch(process: subprocess.Popen, tool: str, length: float) -> tuple[str, str]:
+    """Show a tool's progress while it works. Return its output, without the progress."""
+    # FFmpeg reports progress on stdout, MP4Box on stderr.
+    watched, other = (process.stderr, process.stdout) if tool == "MP4Box" else (process.stdout, process.stderr)
+    assert watched and other
+    rest: list[str] = []
+    # Read at the same time, or a full pipe would stall the tool.
+    reader = Thread(target=lambda: rest.append(other.read()), daemon=True)
+    reader.start()
+    kept = []
+    with status() as show:
+        for text in watched:
+            percent = read_percent(tool, text, length)
+            if percent is None:
+                if "secs Interleaving" not in text:  # MP4Box prints it only along with its progress
+                    kept.append(text)
+            elif percent < 99:
+                show(f"[{'#' * (percent // 10):-<10}] {percent}%")
+            else:  # FFmpeg goes on to move the header, without saying how far it is
+                show("finishing...")
+    reader.join()
+    process.wait()
+    return (rest[0], "".join(kept)) if tool == "MP4Box" else ("", rest[0])
+
+
+def read_percent(tool: str, text: str, length: float) -> int | None:
+    """The percent done, if this line of the tool's output tells it."""
+    if tool == "MP4Box":  # "ISO File Writing: |===    | (15/100)"
+        found = re.search(r"\((\d+)/100\)", text)
+        return int(found[1]) if found else None
+    found = re.match(r"out_time_us=(\d+)", text)
+    return min(100, int(int(found[1]) / 10_000 / length)) if found else None
+
+
+@contextmanager
+def status():
+    """Give a function that shows text at the end of the current line, replacing what it showed before.
+
+    The text is removed afterwards. Nothing is shown unless stdout is a terminal.
+    """
+    shown = ""
+
+    def show(text: str) -> None:
+        nonlocal shown
+        if text == shown or not sys.stdout.isatty():
+            return
+        back = "\b" * len(shown)
+        print(back + " " * len(shown) + back + text, end="", flush=True)
+        shown = text
+
+    try:
+        yield show
+    finally:
+        show("")

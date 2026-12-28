@@ -18,9 +18,9 @@ tg-streamfix sample_a.mp4 --check --json
 - `src/tg_streamfix/tracks.py`: header tables per track: timing entries, chunks, seek points
 - `src/tg_streamfix/detect.py`: `Video` (header, streams, tracks), ffprobe reading, decision rules, `HEADER_LIMIT`
 - `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names
-- `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box
+- `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box, progress bar
 - `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
-- `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, waiting before the window closes
+- `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, the exe window's prompt
 - `src/tg_streamfix/__main__.py`: PyInstaller entry point (absolute import), `python -m tg_streamfix`
 - `src/tg_streamfix/errors.py`: `StreamfixError`, message shown to user as is, exit code 1
 - `.claude/skills/debug-video/SKILL.md`: how to find a new cause; new failure type → update detector, tests and skill
@@ -32,7 +32,9 @@ Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v
 ## Rules
 
 - Never change or overwrite the original video.
-- "Press Enter to close." only when the exe owns its window (drop, double-click): frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent.
+- Exe in its own window (drop, double-click) never ends by itself: fixes dropped videos, then prompts for more until closed; Ctrl+C at the prompt → prompt again, only end of input ends it. Own window = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video, then exit.
+- Never flush typed input: videos dragged in during work are queued. Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, or drop several on the exe icon.
+- Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
 - Standard library only at runtime.
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.
 - Header position, size and a missing video length decide the fix. Don't guess from codec or frame rate.
