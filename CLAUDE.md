@@ -92,7 +92,7 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
 - All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open.
 - Ctrl+C cancels the current video, never ends the window.
 - Fixes run in the main thread, because Ctrl+C arrives there; reading the console and queueing run in threads.
-- Mouse selection is on, so errors can be copied. Windows holds back output during a selection, and the fix with it → `draw()` writes nothing while `selecting()`. A selection keeps the window open.
+- Mouse selection is on, so errors can be copied. Windows holds back output during a selection, and the fix with it → `draw()` writes nothing while `selecting()`. A plain click selects one character and would look like a freeze → `selecting()` ends it with Esc. A selection keeps the window open.
 - Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, drag in their folder, or drop several on the exe icon.
 - Draw only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
 - Version comes from package metadata → exe build needs `--copy-metadata tg-streamfix`, or window crashes at start; `--help` doesn't catch that.

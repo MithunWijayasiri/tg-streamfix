@@ -124,10 +124,15 @@ def read_console() -> Iterator[str]:
 
 
 def selecting() -> bool:
-    """Whether text is being selected in the console."""
-    info = (ctypes.c_uint32 * 4)()  # CONSOLE_SELECTION_INFO, which starts with the flags
-    ctypes.windll.kernel32.GetConsoleSelectionInfo(info)
-    return bool(info[0] & 1)  # CONSOLE_SELECTION_IN_PROGRESS
+    """Whether text is being selected in the console. Ends the one-character selection that a plain click makes."""
+    kernel32 = ctypes.windll.kernel32
+    info = (ctypes.c_uint32 * 4)()  # CONSOLE_SELECTION_INFO
+    kernel32.GetConsoleSelectionInfo(info)
+    flags, _, start, end = info
+    # CONSOLE_MOUSE_SELECTION without CONSOLE_MOUSE_DOWN: the button is up again. Else it would look like a frozen window.
+    if flags & 0x4 and not flags & 0x8 and start == end:
+        ctypes.windll.user32.PostMessageW(ctypes.c_void_p(kernel32.GetConsoleWindow()), 0x0100, 0x1B, 0)  # Esc key down
+    return bool(flags & 0x1)  # CONSOLE_SELECTION_IN_PROGRESS
 
 
 def char_width(char: str) -> int:

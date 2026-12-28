@@ -1,6 +1,7 @@
 import time
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,6 +116,22 @@ def test_selecting_text_pauses_the_page_and_keeps_the_window_open(monkeypatch, c
     monkeypatch.setattr(window, "selecting", lambda: False)
     assert stays_open(monkeypatch, shown)
     assert "sample_a.mp4" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("flags", "end", "selected", "ended"),
+    [(0x0, 5, False, False), (0x7, 5, True, True), (0xF, 5, True, False), (0x7, 9, True, False), (0x1, 5, True, False)],
+    ids=["nothing", "click", "button-down", "text", "keyboard"],
+)
+def test_only_a_plain_click_ends_its_selection(monkeypatch, flags, end, selected, ended):
+    sent = []
+    kernel32 = SimpleNamespace(
+        GetConsoleSelectionInfo=lambda info: info.__setitem__(slice(4), (flags, 5, 5, end)), GetConsoleWindow=lambda: 1
+    )
+    user32 = SimpleNamespace(PostMessageW=lambda *args: sent.append(args))
+    monkeypatch.setattr(window.ctypes, "windll", SimpleNamespace(kernel32=kernel32, user32=user32))
+    assert window.selecting() is selected
+    assert bool(sent) is ended
 
 
 def test_empty_window_stays_open(monkeypatch):
