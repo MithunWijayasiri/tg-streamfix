@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 
@@ -13,8 +14,8 @@ from tg_streamfix.tools import GPAC_FOLDER
 from tg_streamfix.tracks import read_tracks
 
 
-def run(monkeypatch, path) -> int:
-    monkeypatch.setattr("sys.argv", ["tg-streamfix", str(path)])
+def run(monkeypatch, path, *options) -> int:
+    monkeypatch.setattr("sys.argv", ["tg-streamfix", str(path), *options])
     return main()
 
 
@@ -58,6 +59,40 @@ def test_nothing_to_fix(monkeypatch, tmp_path, capsys, reports):
     assert r"reports\report-1.txt" in out
     assert list(tmp_path.iterdir()) == [path]
     assert "No known issue found" in (reports / "report-1.txt").read_text("utf-8")
+
+
+@needs_ffmpeg
+def test_check_writes_no_video(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    assert run(monkeypatch, path, "--check") == 0
+    assert "Result     The header is at the end. Run again without --check" in capsys.readouterr().out
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@needs_ffmpeg
+def test_json(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    assert run(monkeypatch, path, "--json") == 0
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert captured.err == ""
+    assert result["cause"] == "header_at_end"
+    assert result["fix"] == "Fix 1"
+    assert result["output"] == str(tmp_path / f"{path.stem}_fixed.mp4")
+    assert result["error"] is None
+    assert [t["kind"] for t in result["tracks"]] == ["vide", "soun", "soun"]
+    assert not result["header"]["at_start"]
+    assert result["copy"]["header"]["at_start"]
+    assert "private title" not in captured.out
+
+
+def test_json_failure(monkeypatch, tmp_path, capsys, reports):
+    assert run(monkeypatch, tmp_path / "sample_a.mp4", "--json") == 1
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert captured.err == ""
+    assert (result["error"], result["header"]) == ("File not found.", None)
+    assert result["report"] == str(reports / "report-1.txt")
 
 
 @needs_ffmpeg
