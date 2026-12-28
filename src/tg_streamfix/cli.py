@@ -42,6 +42,12 @@ def save_report(report: Report, result: dict, file=None) -> None:
     line("Report", rf"%LOCALAPPDATA%\tg-streamfix\reports\{path.name}", file=file)
 
 
+def note(result: dict, label: str, text: str) -> None:
+    """A warning after a fix, printed and kept for --json."""
+    result["notes"].append(text)
+    line(label, text, YELLOW)
+
+
 def process(path: Path, check: bool, report: Report, result: dict) -> None:
     """Diagnose and fix one video. Fills `result`, which --json prints."""
     if not path.is_file():
@@ -98,11 +104,11 @@ def fix(video: Video, action: Action, report: Report, result: dict) -> None:
     result.update(fix=label, output=str(saved), copy=copy.summary())
     line("Saved", saved.name, GREEN)
     if dropped := count_other_tracks(video.streams) - count_other_tracks(copy.streams):
-        line("Note", f"Data tracks left out, such as timecode: {dropped}", YELLOW)
+        note(result, "Note", f"Data tracks left out, such as timecode: {dropped}")
     if apply is faststart:
-        line("Note", "Header position may not be the cause. If the copy won't play either, it is something else.", YELLOW)
+        note(result, "Note", "Header position may not be the cause. If the copy won't play either, it is something else.")
     if apply is retime:
-        line("Check", "Audio sync near the end of the copy.", YELLOW)
+        note(result, "Check", "Audio sync near the end of the copy.")
 
 
 def handle(path: Path, check: bool, result: dict) -> int:
@@ -137,10 +143,15 @@ def main() -> int:
 
     video = args.video.absolute()
     keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error")
-    result: dict = dict.fromkeys(keys)
+    result: dict = dict.fromkeys(keys) | {"notes": []}
     if not args.json:
         return handle(video, args.check, result)
-    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-        code = handle(video, args.check, result)
-    print(json.dumps(result, indent=1))
-    return code
+    try:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            return handle(video, args.check, result)
+    except Exception as error:
+        result["error"] = repr(error)
+        raise
+    finally:
+        # An unexpected exception still leaves one JSON object on stdout.
+        print(json.dumps(result, indent=1))

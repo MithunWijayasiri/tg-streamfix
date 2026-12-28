@@ -19,7 +19,7 @@ argument-hint: "<video or report path>"
 tg-streamfix video.mp4 --check --json
 ```
 
-Command missing → `pip install -e .` in the repo. Only a report given → it holds the same values, plus top-level boxes and tool output.
+Command missing → `pip install -e .` in the repo. `notes` in the result → pass them on to the user. Report saved only when no known issue was found or the run failed. Only a report given → it holds the same values, plus top-level boxes and tool output.
 
 | Value | Tells |
 | --- | --- |
@@ -55,7 +55,7 @@ Use the full file: short clips hide the problem, because headers grow with lengt
 - Lossless: hashes of both files must match. Reads packets, doesn't decode:
 
 ```
-ffmpeg -v error -i video.mp4 -map 0:v -map 0:a -c copy -f streamhash -hash md5 -
+ffmpeg -v error -i video.mp4 -map 0:v -map 0:a? -c copy -f streamhash -hash md5 -
 ```
 
 - Sync: compare packet `pts_time` of both files. Equal total duration can hide a shift.
