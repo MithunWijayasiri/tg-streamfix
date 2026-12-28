@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from tg_streamfix import tools
 from tg_streamfix.errors import StreamfixError
 from tg_streamfix.report import Report
 from tg_streamfix.tools import GPAC_FOLDER, read_percent, run, status
@@ -90,3 +91,19 @@ def test_missing_tool(monkeypatch, tmp_path, tool, message):
     monkeypatch.setattr("shutil.which", lambda *args, **kwargs: None)
     with pytest.raises(StreamfixError, match=message):
         run("Reading streams", tool, [], Report(tmp_path / "sample_a.mp4"))
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="FFmpeg not installed")
+def test_screen_gets_the_progress(monkeypatch, tmp_path, capsys):
+    seen = []
+
+    class Recorder(tools.Screen):
+        def progress(self, text, percent):
+            seen.append((text, percent))
+
+    monkeypatch.setattr(tools, "screen", Recorder())
+    args = ["-v", "error", "-re", "-f", "lavfi", "-i", "testsrc=size=64x64:duration=2", "-f", "null", "-"]
+    run("Testing", "ffmpeg", args, Report(tmp_path / "sample_a.mp4"), length=2)
+    assert any(percent is not None and 0 < percent < 99 for _, percent in seen)
+    assert ("finishing...", None) in seen
+    assert capsys.readouterr().out == ""

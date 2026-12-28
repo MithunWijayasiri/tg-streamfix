@@ -20,7 +20,8 @@ tg-streamfix sample_a.mp4 --check --json
 - `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box, progress bar
 - `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
-- `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, the exe window's prompt
+- `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, `own_window()`
+- `src/tg_streamfix/window.py`: the exe's own window: queue, page, dropped and typed paths, closing. Gets progress through `tools.screen`
 - `src/tg_streamfix/__main__.py`: PyInstaller entry point (absolute import), `python -m tg_streamfix`
 - `src/tg_streamfix/errors.py`: `StreamfixError`, message shown to user as is, exit code 1
 - `.claude/skills/debug-video/SKILL.md`: how to find a new cause; new failure type → update detector, tests and skill
@@ -32,8 +33,10 @@ Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v
 ## Rules
 
 - Never change or overwrite the original video.
-- Exe in its own window (drop, double-click) never ends by itself: fixes dropped videos, then prompts for more until closed; Ctrl+C at the prompt → prompt again, only end of input ends it. Own window = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video, then exit.
-- Never flush typed input: videos dragged in during work are queued. Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, or drop several on the exe icon.
+- Exe in its own window (drop, double-click) shows a queue: videos can be dropped at any time, no Enter needed. All fixed or already fine → closes after 5 s, any key stops that. One failed or cancelled → stays open. Ctrl+C cancels the current video, never ends the window. Own window = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video, then exit.
+- Fixes run in the window's main thread, because Ctrl+C arrives there; reading the console and queueing run in threads. Mouse selection is off: a click would freeze output, and the fix with it.
+- Window draws only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
+- Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, or drop several on the exe icon.
 - Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
 - Standard library only at runtime.
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.

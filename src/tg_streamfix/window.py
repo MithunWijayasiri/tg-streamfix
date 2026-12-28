@@ -1,0 +1,375 @@
+"""The exe's own window: a queue of videos, drawn as one page."""
+
+import ctypes
+import math
+import msvcrt
+import re
+import shutil
+import sys
+import textwrap
+import time
+import traceback
+import unicodedata
+from collections.abc import Callable, Iterator
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import dataclass, field
+from enum import Enum
+from io import StringIO
+from pathlib import Path
+from queue import Empty, Queue
+from threading import RLock, Thread
+
+from . import tools
+from .detect import HEADER_LIMIT
+
+CLOSE_AFTER = 5  # seconds
+TYPING_PAUSE = 0.2  # seconds; a dropped path arrives much faster than that
+
+# Only characters that Consolas has: the Windows 10 console shows a box for others.
+BIG_LOGO = """\
+████████╗ ██████╗   ███████╗████████╗██████╗ ███████╗ █████╗ ███╗   ███╗███████╗██╗██╗  ██╗
+╚══██╔══╝██╔════╝   ██╔════╝╚══██╔══╝██╔══██╗██╔════╝██╔══██╗████╗ ████║██╔════╝██║╚██╗██╔╝
+   ██║   ██║  ███╗  ███████╗   ██║   ██████╔╝█████╗  ███████║██╔████╔██║█████╗  ██║ ╚███╔╝
+   ██║   ██║   ██║  ╚════██║   ██║   ██╔══██╗██╔══╝  ██╔══██║██║╚██╔╝██║██╔══╝  ██║ ██╔██╗
+   ██║   ╚██████╔╝  ███████║   ██║   ██║  ██║███████╗██║  ██║██║ ╚═╝ ██║██║     ██║██╔╝ ██╗
+   ╚═╝    ╚═════╝   ╚══════╝   ╚═╝   ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝╚═╝     ╚═╝╚═╝  ╚═╝""".splitlines()
+SMALL_LOGO = """\
+╔╦╗╔═╗  ╔═╗╔╦╗╦═╗╔═╗╔═╗╔╦╗╔═╗╦═╗ ╦
+ ║ ║ ╦  ╚═╗ ║ ╠╦╝║╣ ╠═╣║║║╠╣ ║╔╩╦╝
+ ╩ ╚═╝  ╚═╝ ╩ ╩╚═╚═╝╩ ╩╩ ╩╚  ╩╩ ╚═""".splitlines()
+CREDIT = "by Mithun Wijayasiri · github.com/MithunWijayasiri/tg-streamfix"
+LOGO_COLORS = ["143;220;255", "111;205;251", "80;188;245", "54;169;234", "39;149;218", "31;128;194"]
+
+PLAIN, GREY, RED, GREEN, YELLOW, BLUE, WHITE = "0", "90", "91", "92", "93", "94", "97"
+
+Line = list[tuple[str, str]]  # pieces of text, each with its colour
+
+
+class State(Enum):
+    """What became of a video: its mark, its colour, its name in the summary."""
+
+    WAITING = "•", GREY, "waiting"
+    RUNNING = "►", BLUE, "running"
+    FIXED = "√", GREEN, "fixed"
+    FINE = "○", YELLOW, "already fine"
+    FOUND = "!", YELLOW, "with a problem"  # only with --check
+    FAILED = "×", RED, "failed"
+    CANCELLED = "×", YELLOW, "cancelled"
+
+
+OPEN = (State.WAITING, State.RUNNING)
+GOOD = (State.FIXED, State.FINE)
+
+
+@dataclass
+class Entry:
+    path: str
+    state: State = State.WAITING
+    result: dict = field(default_factory=lambda: {"notes": []})
+    step: str = ""
+    progress: str = ""
+    percent: int | None = None
+
+    def close(self, stopped: State | None = None) -> None:
+        """Set the final state from the result. `stopped` is the state if no copy was saved."""
+        if self.result.get("output"):
+            self.state = State.FIXED
+        else:
+            self.state = stopped or (
+                State.FAILED if self.result.get("error") else State.FOUND if self.result.get("cause") else State.FINE
+            )
+
+    def outcome(self) -> list[tuple[str, str]]:
+        """What to say about a finished video, and in which colour."""
+        result, color = self.result, self.state.value[1]
+        report = Path(result["report"]).name if result.get("report") else ""
+        main = {
+            State.FIXED: lambda: f"fixed, saved as {Path(result['output']).name}",
+            State.FINE: lambda: "no known issue found",
+            State.FOUND: lambda: result["cause"].replace("_", " "),
+            State.FAILED: lambda: f"failed: {result['error']}",
+            State.CANCELLED: lambda: "cancelled, nothing was saved",
+        }[self.state]()
+        lines = [(main, color), *((note, GREY) for note in result["notes"])]
+        return [*lines, (f"details in {report}", GREY)] if report else lines
+
+
+def split_paths(text: str) -> list[str]:
+    """The videos named on a typed line.
+
+    Explorer pastes a dropped path, in quotes if it has spaces, and several drops end up side by side.
+    """
+    # Neither a quote nor a second "X:\" can be part of a Windows path. A network path, "\\server\share", starts a new one
+    # after a space or an extension: elsewhere two backslashes can be part of one path.
+    parts = re.split(r'"|(?=[A-Za-z]:[\\/])|(?:(?<=\s)|(?<=\.\w{3})|(?<=\.\w{4}))(?=\\\\)', text)
+    return [path for part in parts if (path := part.strip())]
+
+
+def read_console() -> Iterator[str]:
+    """What is typed or dropped, as it arrives."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    console = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno()))
+    # Ctrl+C still works, but keys arrive without Enter and are not shown. Also turns off selecting text with the mouse:
+    # one click would freeze the window, and with it the fix.
+    kernel32.SetConsoleMode(console, 0x0001 | 0x0080)  # ENABLE_PROCESSED_INPUT, ENABLE_EXTENDED_FLAGS
+    text, count = ctypes.create_unicode_buffer(1024), ctypes.c_uint32()
+    while True:
+        if kernel32.ReadConsoleW(console, text, 1024, ctypes.byref(count), None):
+            yield ctypes.wstring_at(text, count.value)
+        elif (error := ctypes.get_last_error()) != 995:  # ERROR_OPERATION_ABORTED: Ctrl+C
+            raise ctypes.WinError(error)
+
+
+def char_width(char: str) -> int:
+    return 0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def clip(text: str, width: int) -> str:
+    """Cut text to a width on screen, where some characters take two places."""
+    if sum(map(char_width, text)) <= width:
+        return text
+    kept, used = "", 1  # the "…"
+    for char in text:
+        used += char_width(char)
+        if used > width:
+            break
+        kept += char
+    return kept + "…" if width > 0 else ""
+
+
+def pad(text: str, width: int) -> str:
+    text = clip(text, width)
+    return text + " " * (width - sum(map(char_width, text)))
+
+
+class Window(tools.Screen):
+    """Fixes the queued videos one by one while more can be dropped in.
+
+    `handle` fixes one video and fills its result. It runs in the main thread, where Ctrl+C arrives.
+    """
+
+    def __init__(self, handle: Callable[[str, dict], object]):
+        self.handle = handle
+        self.out = sys.stdout  # sys.stdout itself is redirected during a fix
+        self.queue: list[Entry] = []
+        self.keys: Queue[str] = Queue()
+        self.typed = ""
+        self.hold = False  # a key or Ctrl+C keeps the window open
+        self.countdown: int | None = None
+        self.shown: object = None
+        self.closed = False
+        self.lock = RLock()
+
+    def run(self, videos: list[str]) -> None:
+        """Returns when the window should close."""
+        self.add(videos)
+        tools.screen = self
+        # A page of its own, without scrollbar and cursor.
+        self.out.write("\033]0;tg-streamfix\a\033[?1049h\033[?25l")
+        for work in (self.read, self.listen):
+            Thread(target=work, daemon=True).start()
+        try:
+            while True:
+                try:
+                    if not self.wait():
+                        return
+                    self.fix_next()
+                except KeyboardInterrupt:
+                    self.hold = True
+                    for entry in self.queue:
+                        if entry.state is State.RUNNING:
+                            entry.close(State.CANCELLED)
+        finally:
+            tools.screen = None
+            with self.lock:
+                self.closed = True
+                self.out.write("\033[?25h\033[?1049l")
+                self.out.flush()
+
+    def add(self, videos: list[str]) -> None:
+        self.queue += [Entry(video) for video in videos]
+
+    def wait(self) -> bool:
+        """Wait for a video. False if the window should close instead."""
+        close_at = None
+        if self.queue and all(entry.state in GOOD for entry in self.queue):
+            close_at = time.monotonic() + CLOSE_AFTER
+        try:
+            while not any(entry.state is State.WAITING for entry in self.queue):
+                if self.hold or self.typed:
+                    close_at = None
+                left = None if close_at is None else math.ceil(close_at - time.monotonic())
+                if left is not None and left <= 0:
+                    return False
+                self.countdown = left
+                self.draw()
+                time.sleep(0.05)
+            return True
+        finally:
+            self.countdown = None
+
+    def fix_next(self) -> None:
+        entry = next(entry for entry in self.queue if entry.state is State.WAITING)
+        entry.state = State.RUNNING
+        self.draw()
+        printed = StringIO()
+        try:
+            with redirect_stdout(printed), redirect_stderr(printed):
+                self.handle(entry.path, entry.result)
+        except SystemExit:  # bad options; argparse has said why
+            entry.result["error"] = (printed.getvalue().strip().splitlines() or ["bad options"])[-1]
+        except Exception as error:
+            place = traceback.extract_tb(error.__traceback__)[-1]
+            entry.result["error"] = f"{error!r} in {Path(place.filename).name}, line {place.lineno}"
+        entry.close()
+        self.hold = False
+
+    def step(self, text: str) -> None:
+        for entry in self.queue:
+            if entry.state is State.RUNNING:
+                entry.step = text
+        self.draw()
+
+    def progress(self, text: str, percent: int | None) -> None:
+        for entry in self.queue:
+            if entry.state is State.RUNNING:
+                entry.progress, entry.percent = text, percent
+        self.draw()
+
+    def read(self) -> None:
+        for text in read_console():
+            self.keys.put(text)
+
+    def listen(self) -> None:
+        """Queue what is dropped or typed, also during a fix."""
+        while not self.closed:
+            try:
+                text = self.keys.get(timeout=TYPING_PAUSE)
+            except Empty:
+                # A dropped path has no Enter after it. One still being typed names no file yet.
+                videos = split_paths(self.typed)
+                if videos and all(Path(video).is_file() for video in videos):
+                    self.add(videos)
+                    self.typed = ""
+                self.draw()  # also when the window was resized
+                continue
+            self.hold = True
+            for char in text:
+                if char == "\r":
+                    self.add(split_paths(self.typed))
+                    self.typed = ""
+                elif char == "\b":
+                    self.typed = self.typed[:-1]
+                elif char.isprintable():
+                    self.typed += char
+            self.draw()
+
+    def draw(self) -> None:
+        with self.lock:
+            size = shutil.get_terminal_size()
+            lines = self.page(size.columns - 1, size.lines)  # a full last column could wrap
+            if self.closed or (size, lines) == self.shown:
+                return
+            self.shown = size, lines
+            text = "\n".join("".join(f"\033[{color}m{part}" for part, color in line) + "\033[0m\033[K" for line in lines)
+            self.out.write(f"\033[H{text}\033[J")
+            self.out.flush()
+
+    def page(self, width: int, height: int) -> list[Line]:
+        rule: Line = [("─" * width, GREY)]
+        top: list[Line] = [[]]
+        logo = BIG_LOGO if width > len(BIG_LOGO[0]) + 2 and height >= 24 else SMALL_LOGO
+        colors = LOGO_COLORS[:: len(LOGO_COLORS) // len(logo)]
+        top += [[("  " + text, f"38;2;{color}")] for text, color in zip(logo, colors)]
+        top += [[(f"  {CREDIT}", GREY)], []]
+        top += [[("  Makes MP4s stream in Telegram. Your originals are never changed.", PLAIN)], rule]
+        bottom = [rule, *self.footer()]
+        if self.queue:
+            done = sum(entry.state not in OPEN for entry in self.queue)
+            top += [[(" QUEUE", WHITE), (f"   {done} of {len(self.queue)} done", PLAIN)], []]
+            middle = [*self.rows(width, height - len(top) - len(bottom) - 1), []]
+        else:
+            hint = "  You can add more at any time, also while one is being fixed."
+            middle = [[], [("  Drag a video into this window.", WHITE)], [(hint, GREY)], []]
+        lines = []
+        for line in [*top, *middle, *bottom][:height]:
+            left, cut = width, []
+            for text, color in line:
+                text = clip(text, left)
+                left -= sum(map(char_width, text))
+                cut.append((text, color))
+            lines.append(cut)
+        return lines
+
+    def footer(self) -> list[Line]:
+        lines: list[Line] = []
+        states = [entry.state for entry in self.queue]
+        if any(state in OPEN for state in states):
+            lines.append([(" Drag more videos here at any time. Ctrl+C cancels the current one.", GREY)])
+        elif not states:
+            lines.append([(" Close the window to quit.", GREY)])
+        else:
+            total: Line = [(" DONE ", WHITE)]
+            for state in State:
+                if count := states.count(state):
+                    total.append((f"   {count} {state.value[2]}", state.value[1]))
+            lines.append(total)
+            if self.countdown is not None:
+                keep = "Press any key or drag in a video to keep the window open."
+                lines.append([(f" Closing in {self.countdown}... ", PLAIN), (keep, GREY)])
+            else:
+                lines.append([(" Drag in more videos, or close the window.", GREY)])
+        if self.typed:
+            lines.append([(" > " + self.typed, WHITE), ("   Enter adds it", GREY)])
+        return lines
+
+    def rows(self, width: int, height: int) -> list[Line]:
+        """The queue. If it doesn't fit, the current video and the failed ones go first."""
+        name_width = max(16, min(36, max(sum(map(char_width, Path(entry.path).name)) for entry in self.queue)))
+        blocks = [self.block(entry, name_width, width) for entry in self.queue]
+        if sum(map(len, blocks)) <= height:
+            return [line for block in blocks for line in block]
+        states = [entry.state for entry in self.queue]
+        current = next((i for i, state in enumerate(states) if state in OPEN), len(states) - 1)
+        order = sorted(
+            range(len(blocks)),
+            key=lambda i: (states[i] is not State.RUNNING, states[i] in (*GOOD, State.WAITING), abs(i - current)),
+        )
+        shown: set[int] = set()
+        left = height - 1  # the line that counts the others
+        for i in order:
+            if len(blocks[i]) > left:
+                break
+            shown.add(i)
+            left -= len(blocks[i])
+        lines = [line for i in sorted(shown) for line in blocks[i]]
+        return [*lines, [(f"   … {len(blocks) - len(shown)} more not shown", GREY)]]
+
+    def block(self, entry: Entry, name_width: int, width: int) -> list[Line]:
+        mark, color, _ = entry.state.value
+        name = pad(Path(entry.path).name, name_width) + "  "
+        indent = " " * (name_width + 5)
+        start: Line = [(f" {mark} ", color)]
+        if entry.state is State.WAITING:
+            return [[*start, (name + "waiting", GREY)]]
+        if entry.state is not State.RUNNING:
+            texts = [
+                (part, color)
+                for text, color in entry.outcome()
+                for part in textwrap.wrap(text, max(20, width - len(indent)))
+            ]
+            first, *others = texts
+            return [[*start, (name, PLAIN), first], *([(indent + text, color)] for text, color in others)]
+        line: Line = [*start, (name, WHITE), (pad(entry.step or "reading the video...", 29), PLAIN)]
+        if entry.step and entry.percent is not None:
+            bar = max(0, min(30, width - len(indent) - 29 - 5))
+            full = bar * entry.percent // 100
+            line += [("█" * full, BLUE), ("░" * (bar - full), GREY), (f" {entry.percent:3}%", PLAIN)]
+        elif entry.step:
+            line.append((entry.progress, GREY))
+        lines = [line]
+        if header := entry.result.get("header"):
+            size, position = header["size"] / 1024 / 1024, "at start" if header["at_start"] else "at end"
+            limit = HEADER_LIMIT // 1024 // 1024
+            lines.append([(f"{indent}header {size:.1f} MB, {position} (limit {limit} MB)", GREY)])
+        return lines

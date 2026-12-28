@@ -18,6 +18,19 @@ MISSING = {
 }
 
 
+class Screen:
+    """Shows the work in its own way instead of on the current line."""
+
+    def step(self, text: str) -> None:
+        raise NotImplementedError
+
+    def progress(self, text: str, percent: int | None) -> None:
+        raise NotImplementedError
+
+
+screen: Screen | None = None  # set by the exe window
+
+
 def find(tool: str) -> str:
     exe = shutil.which(tool) or shutil.which(tool, path=GPAC_FOLDER)
     if exe is None:
@@ -28,9 +41,9 @@ def find(tool: str) -> str:
 def run(step: str, tool: str, args: list[str], report: Report, length: float = 0) -> str:
     """Run a video tool and return its output. `step` names the work in the error message.
 
-    A terminal gets a progress bar from MP4Box, and from FFmpeg when `length`, the video's in seconds, is given.
+    A terminal or `screen` gets a progress bar from MP4Box, and from FFmpeg when `length`, the video's in seconds, is given.
     """
-    progress = sys.stdout.isatty() and (tool == "MP4Box" or length > 0)
+    progress = (screen is not None or sys.stdout.isatty()) and (tool == "MP4Box" or length > 0)
     if tool == "MP4Box" and not progress:
         args = ["-noprog", *args]
     elif tool == "ffmpeg" and progress:
@@ -72,7 +85,7 @@ def watch(process: subprocess.Popen, tool: str, length: float) -> tuple[str, str
                 if "secs Interleaving" not in text:  # MP4Box prints it only along with its progress
                     kept.append(text)
             elif percent < 99:
-                show(f"[{'#' * (percent // 10):-<10}] {percent}%")
+                show("", percent)
             else:  # FFmpeg goes on to move the header, without saying how far it is
                 show("finishing...")
     reader.join()
@@ -93,12 +106,17 @@ def read_percent(tool: str, text: str, length: float) -> int | None:
 def status():
     """Give a function that shows text at the end of the current line, replacing what it showed before.
 
-    The text is removed afterwards. Nothing is shown unless stdout is a terminal.
+    The text is removed afterwards. Nothing is shown unless stdout is a terminal, or `screen` takes it.
     """
     shown = ""
 
-    def show(text: str) -> None:
+    def show(text: str, percent: int | None = None) -> None:
         nonlocal shown
+        if screen:
+            screen.progress(text, percent)
+            return
+        if percent is not None:
+            text = f"[{'#' * (percent // 10):-<10}] {percent}%"
         if text == shown or not sys.stdout.isatty():
             return
         back = "\b" * len(shown)

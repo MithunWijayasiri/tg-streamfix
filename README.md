@@ -48,22 +48,22 @@ pip install .
 
 ### The exe
 
-1. Open `tg-streamfix.exe`. A window appears and waits.
-2. Drag a video into the window, then press Enter.
-3. Watch the progress and read the result. Then drag in the next one, or close the window.
+1. Open `tg-streamfix.exe`.
+2. Drag a video into the window. It joins the queue and starts by itself.
+3. Drag in more whenever you like, also while one is being fixed.
 
 ```
-Drag a video here and press Enter. Close the window to quit.
-> "C:\Videos\sample b.mp4"
-Video      sample b.mp4
-Checking   header 11.1 MB, at end (limit 7 MB)
-           HEVC 10-bit, 59.93 fps, Opus
-Fix 2      regroup... [####------] 42%
+ QUEUE   1 of 3 done
+
+ √ sample_a.mp4      fixed, saved as sample_a_fixed.mp4
+ ► sample_b.mp4      Fix 2: regroup               ████████████░░░░░░░░░░░░░░░░░░  42%
+                     header 11.1 MB, at end (limit 7 MB)
+ • sample_c.mp4      waiting
 ```
 
-Drag videos into the window one at a time: on Windows 10 it takes only the first of several dragged together. You can drag in several before pressing Enter, and more while it works. To start with several, select them and drop them on the `tg-streamfix.exe` icon in Explorer.
+Drag videos into the window one at a time: on Windows 10 it takes only the first of several dragged together. To start with several, select them and drop them on the `tg-streamfix.exe` icon in Explorer.
 
-Videos are done one after another, and a failure does not stop the others. The window never closes by itself. Ctrl+C cancels the current video.
+Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed or was cancelled, the window closes after 5 seconds. Press any key to keep it open.
 
 The exe window uses no options unless you start it with some, for example from a shortcut with `--30fps` added to its target. They then apply to every video in that window.
 
@@ -118,7 +118,7 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 | `Not a valid MP4, or the file is incomplete` | The download is often cut off. Download the video again |
 | `No known issue found` | The header is not the problem. See Reports below |
 | `Header position may not be the cause` | Try the fixed copy. If it won't play either, the cause is something else |
-| `Audio sync near the end of the copy` | Play the end of the fixed copy and check that sound and picture match |
+| `Check the audio sync near the end of the copy` | Play the end of the fixed copy and check that sound and picture match |
 | `Data tracks left out` | Extras such as timecode were not copied. Video, audio and subtitles are unaffected |
 | `Cannot rebuild safely` or `Could not fix without re-encoding` | Try `--30fps`. It only helps videos above 30 fps |
 | `The fixed copy was rejected` | The copy failed a check and was not saved. If the video is above 30 fps, try `--30fps` if you haven't already |
