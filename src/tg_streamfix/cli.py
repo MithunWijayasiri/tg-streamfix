@@ -110,7 +110,7 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
 
 
 @contextmanager
-def temporary_folder(parent: Path):
+def temporary_folder(parent: Path, result: dict):
     folder = Path(mkdtemp(dir=parent, prefix="tg-streamfix-"))
     try:
         yield folder
@@ -126,7 +126,9 @@ def temporary_folder(parent: Path):
                 except PermissionError:
                     time.sleep(0.1)
             else:
-                shutil.rmtree(folder)
+                # Raising would hide a Ctrl+C, or report a copy that was saved as failed.
+                print()
+                note(result, "Note", f"Could not remove the temporary folder {folder.name}. Delete it yourself.")
         finally:
             signal.signal(signal.SIGINT, handler)
 
@@ -139,7 +141,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
         line(label, f"{description}... ", end="")
         try:
             # Beside the original, so the final move stays on one drive.
-            with temporary_folder(video.path.parent) as folder:
+            with temporary_folder(video.path.parent, result) as folder:
                 target = folder / "out.mp4"
                 apply(video, target, report)
                 with status() as show:
@@ -217,7 +219,7 @@ def split_paths(text: str) -> list[str]:
     """
     # Neither a quote nor a second "X:\" can be part of a Windows path. A network path, "\\server\share", starts a new one
     # after a space or an extension: elsewhere two backslashes can be part of one path.
-    parts = re.split(r"(?=[A-Za-z]:[\\/])|(?:(?<=\s)|(?<=\.\w{3})|(?<=\.\w{4}))(?=\\\\)", text.replace('"', ""))
+    parts = re.split(r'"|(?=[A-Za-z]:[\\/])|(?:(?<=\s)|(?<=\.\w{3})|(?<=\.\w{4}))(?=\\\\)', text)
     return [path for part in parts if (path := part.strip())]
 
 

@@ -69,7 +69,8 @@ def watch(process: subprocess.Popen, tool: str, length: float) -> tuple[str, str
         for text in watched:
             percent = read_percent(tool, text, length)
             if percent is None:
-                kept.append(text)
+                if "secs Interleaving" not in text:  # MP4Box prints it only along with its progress
+                    kept.append(text)
             elif percent < 99:
                 show(f"[{'#' * (percent // 10):-<10}] {percent}%")
             else:  # FFmpeg goes on to move the header, without saying how far it is

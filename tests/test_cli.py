@@ -96,8 +96,10 @@ def test_closed_stdin_is_not_own_window(monkeypatch):
             r'C:\sample_a.mp4\\server\share\b.mp4"\\server\my share\c.mp4" \\server\share\d.mp4',
             [r"C:\sample_a.mp4", r"\\server\share\b.mp4", r"\\server\my share\c.mp4", r"\\server\share\d.mp4"],
         ),
+        (r'"\\server\share\a.ts""\\server\share\b.mp4"', [r"\\server\share\a.ts", r"\\server\share\b.mp4"]),
     ],
-    ids=["empty", "spaces", "one", "quoted", "several", "no-separator", "no-drive", "network", "doubled", "mixed"],
+    ids=["empty", "spaces", "one", "quoted", "several", "no-separator", "no-drive", "network", "doubled", "mixed"]
+    + ["short-extension"],
 )
 def test_split_paths(text, paths):
     assert cli.split_paths(text) == paths
@@ -181,11 +183,37 @@ def test_temporary_folder_waits_for_a_locked_file(monkeypatch, tmp_path):
 
     monkeypatch.setattr("shutil.rmtree", locked_once)
     with pytest.raises(KeyboardInterrupt):
-        with cli.temporary_folder(tmp_path) as folder:
+        with cli.temporary_folder(tmp_path, {"notes": []}) as folder:
             Path(folder, "out.mp4").write_bytes(b"partial")
             raise KeyboardInterrupt
     assert len(attempts) == 2
     assert list(tmp_path.iterdir()) == []
+
+
+def locked(folder):
+    raise PermissionError("locked")
+
+
+def test_folder_that_stays_locked_does_not_hide_ctrl_c(monkeypatch, tmp_path):
+    monkeypatch.setattr("shutil.rmtree", locked)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    result: dict = {"notes": []}
+    with pytest.raises(KeyboardInterrupt):
+        with cli.temporary_folder(tmp_path, result) as folder:
+            raise KeyboardInterrupt
+    assert folder.name in result["notes"][0]
+
+
+@needs_ffmpeg
+def test_folder_that_stays_locked_does_not_fail_a_saved_copy(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    monkeypatch.setattr("shutil.rmtree", locked)
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["error"] is None
+    assert Path(result["output"]).is_file()
+    assert "Could not remove the temporary folder" in result["notes"][0]
 
 
 def test_second_ctrl_c_does_not_stop_the_cleanup(monkeypatch, tmp_path):
@@ -198,7 +226,7 @@ def test_second_ctrl_c_does_not_stop_the_cleanup(monkeypatch, tmp_path):
     monkeypatch.setattr("shutil.rmtree", interrupted)
     handler = signal.getsignal(signal.SIGINT)
     with pytest.raises(KeyboardInterrupt):
-        with cli.temporary_folder(tmp_path) as folder:
+        with cli.temporary_folder(tmp_path, {"notes": []}) as folder:
             Path(folder, "out.mp4").write_bytes(b"partial")
             raise KeyboardInterrupt
     assert list(tmp_path.iterdir()) == []

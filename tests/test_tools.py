@@ -6,7 +6,7 @@ import pytest
 
 from tg_streamfix.errors import StreamfixError
 from tg_streamfix.report import Report
-from tg_streamfix.tools import read_percent, run, status
+from tg_streamfix.tools import GPAC_FOLDER, read_percent, run, status
 
 
 class Terminal(io.StringIO):
@@ -63,6 +63,24 @@ def test_progress_stays_out_of_the_report(monkeypatch, tmp_path):
     assert run("Testing", "ffmpeg", args, report, length=5) == ""
     assert "finishing..." in out.getvalue()
     assert "out_time" not in report.save().read_text("utf-8")
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None
+    or (shutil.which("MP4Box") is None and shutil.which("MP4Box", path=GPAC_FOLDER) is None),
+    reason="FFmpeg or MP4Box not installed",
+)
+def test_mp4box_progress_stays_out_of_the_report(monkeypatch, tmp_path):
+    out = Terminal()
+    monkeypatch.setattr("sys.stdout", out)
+    video, copy = tmp_path / "sample_a.mp4", tmp_path / "out.mp4"
+    report = Report(video)
+    run("Testing", "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:duration=5", str(video)], report)
+    run("Testing", "MP4Box", ["-inter", "1000", str(video), "-out", str(copy)], report)
+    assert "finishing..." in out.getvalue()
+    text = report.save().read_text("utf-8")
+    assert "Interleaving" not in text
+    assert "ISO File Writing" not in text
 
 
 @pytest.mark.parametrize(
