@@ -1,6 +1,6 @@
 # tg-streamfix
 
-Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed copy. FFmpeg and MP4Box do the video work. Fix 1 (faststart), Fix 2 (regroup) and Fix 3 (retime, then regroup) are built. None re-encodes.
+Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed copy. FFmpeg and MP4Box do the video work. Fix 1 (faststart), Fix 2 (regroup) and Fix 3 (retime, then regroup) are built; none re-encodes. `--30fps` (`--cpu`) re-encodes first video track, only on request.
 
 ## Commands
 
@@ -17,7 +17,7 @@ tg-streamfix sample_a.mp4 --check --json
 - `src/tg_streamfix/boxes.py`: top-level MP4 box reader
 - `src/tg_streamfix/tracks.py`: header tables per track: timing entries, chunks, seek points
 - `src/tg_streamfix/detect.py`: `Video` (header, streams, tracks), ffprobe reading, decision rules, `HEADER_LIMIT`
-- `src/tg_streamfix/fixes.py`: Fix 1 to 3, checks on the fixed copy, output names
+- `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box
 - `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
 - `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result
@@ -32,7 +32,7 @@ tg-streamfix sample_a.mp4 --check --json
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.
 - Header position and size decide the fix. Don't guess from codec or frame rate.
 - `HEADER_LIMIT` is 7 MiB: for files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule. The margin covers the few parts read besides the header. Largest header confirmed playing is 6.98 MiB (fixed `sample_b.mp4`).
-- Every fix must keep all seek points (`stss` entries): a copy that lost them plays from the start, but jumping ahead on a phone keeps loading. Never rebuild from raw HEVC with MP4Box; it keeps only IDR seek points.
+- Every lossless fix must keep all seek points (`stss` entries): a copy that lost them plays from the start, but jumping ahead on a phone keeps loading. `--30fps` makes its own → max gap 60 frames (`verify_seek_gap`) instead of count; `libx265` needs `open-gop=0` for that. Never rebuild from raw HEVC with MP4Box; it keeps only IDR seek points.
 - FFmpeg and MP4Box can exit with 0 and still leave a bad copy → measure the copy, don't trust the exit code.
 - `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`, it changes playback speed.
 - Tests generate small files; never depend on real videos.
