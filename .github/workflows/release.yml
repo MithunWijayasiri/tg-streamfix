@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: "3.15" # PyInstaller supports a limited range, so not "3.x"
       - run: pip install . pyinstaller==6.22.3
-      - run: pyinstaller --onefile --name tg-streamfix --specpath build src/tg_streamfix/__main__.py
+      - run: pyinstaller --onefile --name tg-streamfix --specpath build --icon "$PWD\assets\icon.ico" src/tg_streamfix/__main__.py
       - run: dist\tg-streamfix.exe --help
       - name: Write the checksum
         run: |

@@ -25,6 +25,7 @@ tg-streamfix sample_a.mp4 --check --json
 - `src/tg_streamfix/__main__.py`: PyInstaller entry point (absolute import), `python -m tg_streamfix`
 - `src/tg_streamfix/errors.py`: `StreamfixError`, message shown to user as is, exit code 1
 - `.claude/skills/debug-video/SKILL.md`: how to find a new cause; new failure type → update detector, tests and skill
+- `assets/icon.ico`: exe icon, 16 to 256 px; up to 32 px drawn with wider gaps and without the short dash, or it blurs
 - `.github/workflows/ci.yml`: `mypy` and `pytest` on every PR and push to `main`; FFmpeg and MP4Box pinned by URL and checksum; a skipped test fails the run
 - `.github/workflows/release.yml`: on tag `v*`, checks that tag matches `version` and its commit is on `main`, runs `ci.yml`, then builds `tg-streamfix.exe` (PyInstaller version pinned there) and publishes it with SHA-256 file
 
