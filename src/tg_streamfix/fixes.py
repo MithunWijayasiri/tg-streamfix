@@ -1,4 +1,6 @@
 import itertools
+import os
+import re
 from fractions import Fraction
 from pathlib import Path
 
@@ -13,6 +15,7 @@ MAPS = ["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"]
 MAX_DURATION_CHANGE = 0.1  # seconds
 MAX_TIME_SHIFT = 0.05  # seconds a single frame may move
 AUDIO_TIMING_LIMIT = 32768  # timing entries, 256 KB of the header
+COPY_NAME = re.compile(r"_(fixed|30fps)(_\d+)?$")  # what free_output_path() adds
 SEEK_GAP = 60  # frames between seek points after re-encoding, 2 seconds at 30 fps
 
 GPU_MISSING = "GPU encoding not available. Update the Nvidia driver, or run again with --cpu (very slow)."
@@ -220,3 +223,21 @@ def count_other_tracks(streams: list[dict]) -> int:
 def free_output_path(video: Path, suffix: str) -> Path:
     names = itertools.chain([suffix], (f"{suffix}_{i}" for i in itertools.count(2)))
     return next(p for name in names if not (p := video.with_name(f"{video.stem}{name}.mp4")).exists())
+
+
+def videos_in(folder: Path) -> list[Path]:
+    """The MP4s in a folder by name, without subfolders and this tool's own copies."""
+    # Not isfile(): it is also false for a broken link or a file without access, which would then go unreported.
+    return sorted(
+        p
+        for p in folder.iterdir()
+        if p.suffix.lower() == ".mp4" and not COPY_NAME.search(p.stem) and not os.path.isdir(p)
+    )
+
+
+def expand(path: Path) -> list[Path]:
+    """The videos a path stands for. A folder that gives none stays itself, so that handling it says why."""
+    try:
+        return (os.path.isdir(path) and videos_in(path)) or [path]
+    except OSError:
+        return [path]

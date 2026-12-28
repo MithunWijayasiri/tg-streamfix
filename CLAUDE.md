@@ -10,6 +10,7 @@ mypy src
 pytest
 tg-streamfix sample_a.mp4
 tg-streamfix sample_a.mp4 --check --json
+tg-streamfix samples
 ```
 
 ## Layout
@@ -17,7 +18,7 @@ tg-streamfix sample_a.mp4 --check --json
 - `src/tg_streamfix/boxes.py`: top-level MP4 box reader
 - `src/tg_streamfix/tracks.py`: header tables per track: timing entries, chunks, seek points
 - `src/tg_streamfix/detect.py`: `Video` (header, streams, tracks), ffprobe reading, decision rules, `HEADER_LIMIT`
-- `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names
+- `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names, videos in a folder
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box, progress bar
 - `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
 - `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, `own_window()`
@@ -29,31 +30,86 @@ tg-streamfix sample_a.mp4 --check --json
 - `.github/workflows/ci.yml`: `mypy` and `pytest` on every PR and push to `main`; FFmpeg and MP4Box pinned by URL and checksum; a skipped test fails the run
 - `.github/workflows/release.yml`: on tag `v*`, checks that tag matches `version` and its commit is on `main`, runs `ci.yml`, then builds `tg-streamfix.exe` (PyInstaller version pinned there) and publishes it with SHA-256 file
 
-Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v` + version). Never create or push tags.
+Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`), merge, user pushes matching tag (`v` + version). Right after: PR that sets the next version with `.dev0`, such as `0.3.0.dev0`, so test builds never show a released version. Never create or push tags.
 
 ## Rules
 
+### General
+
 - Never change or overwrite the original video.
-- Exe in its own window (drop, double-click) shows a queue: videos can be dropped at any time, no Enter needed. All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open. Ctrl+C cancels the current video, never ends the window. Own window = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video, then exit.
-- Fixes run in the window's main thread, because Ctrl+C arrives there; reading the console and queueing run in threads. Mouse selection is off: a click would freeze output, and the fix with it.
-- Window shows version from package metadata → exe build needs `--copy-metadata tg-streamfix`, or window crashes at start; `--help` doesn't catch that. Draws only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
-- Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, or drop several on the exe icon.
-- Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
 - Standard library only at runtime.
 - Repo is public → dummy names such as `sample_a.mp4` in docs, tests, examples. Never commit videos or reports.
+- Tests generate small files; never depend on real videos.
+- FFmpeg and MP4Box can exit with 0 and still leave a bad copy → measure the copy, don't trust the exit code.
+
+### Choosing a fix
+
 - Header position, size and a missing video length decide the fix. Don't guess from codec or frame rate.
+- `HEADER_LIMIT` is 7 MiB:
+  - For files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule.
+  - The margin covers the few parts read besides the header.
+  - Largest header confirmed playing: 6.98 MiB (fixed `sample_b.mp4`).
 - Fix 1 can grow the header (FFmpeg may store audio packets one by one) → goes on to Fix 2 and 3 if too big.
 - Fix 3 takes one H.264 or HEVC video and one AAC audio track.
-- Some real files give the video no length (`mdhd` duration 0 → ffprobe: duration 0, no `bit_rate`) → length from `stts`. Otherwise keep ffprobe's value. A copy without one is rejected.
-- No video length with header within limit → Fix 1 even if header at start, cause `no_video_length`: tdesktop `media_streaming_file.cpp` drops a stream with duration <= 0. Likely cause, no playback test yet.
-- Fix 3 evens out audio only if its `stts` has over 32,768 entries (`AUDIO_TIMING_LIMIT`, 256 KB). Packets a bit closer than 1024 samples drift when evened out: 0.095 s on a real 91-minute file with 1,338 entries → copy rejected. Never evening out would add 1.2 MB to a real file with 163,272 entries.
-- Fix 3 rounds PTS-DTS, except near half a frame → rounds PTS itself (rounding everything from PTS put thousands of `sample_c.mp4` frames at the same time). A copy with more shared display times than the source is rejected.
+
+### Missing video length
+
+- Some real files give the video no length (`mdhd` duration 0 → ffprobe: duration 0, no `bit_rate`) → take length from `stts`. Otherwise keep ffprobe's value.
+- A copy without a length is rejected.
+- Header within limit → Fix 1 even if header at start, cause `no_video_length`: tdesktop `media_streaming_file.cpp` drops a stream with duration <= 0. Likely cause, no playback test yet.
+
+### Timing
+
+- Fix 3, audio: evened out only if its `stts` has over 32,768 entries (`AUDIO_TIMING_LIMIT`, 256 KB).
+  - Always evening out → packets a bit closer than 1024 samples drift: 0.095 s on a real 91-minute file with 1,338 entries → copy rejected.
+  - Never evening out → adds 1.2 MB to a real file with 163,272 entries.
+- Fix 3, video: rounds PTS-DTS, except near half a frame → rounds PTS itself. Rounding everything from PTS put thousands of `sample_c.mp4` frames at the same time.
+- A copy with more shared display times than the source is rejected.
 - `stts` can time more or fewer samples than `stsz` holds → `stsz` is right. MP4Box can't open a file with fewer → Fix 2 fails, Fix 3 (FFmpeg first) still runs.
-- `HEADER_LIMIT` is 7 MiB: for files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule. The margin covers the few parts read besides the header. Largest header confirmed playing is 6.98 MiB (fixed `sample_b.mp4`).
-- Every lossless fix must keep all seek points (`stss` entries): a copy that lost them plays from the start, but jumping ahead on a phone keeps loading. `--30fps` makes its own → max gap 60 frames (`verify_seek_gap`) instead of count; `libx265` needs `open-gop=0` for that. Never rebuild from raw HEVC with MP4Box; it keeps only IDR seek points.
-- FFmpeg and MP4Box can exit with 0 and still leave a bad copy → measure the copy, don't trust the exit code.
 - `setts` works in the source track's ticks; `-video_track_timescale` does the conversion. Don't add `time_base`, it changes playback speed.
-- Tests generate small files; never depend on real videos.
+
+### Seek points
+
+- Every lossless fix must keep all seek points (`stss` entries): a copy that lost them plays from the start, but jumping ahead on a phone keeps loading.
+- `--30fps` makes its own → checks max gap of 60 frames (`verify_seek_gap`) instead of count; `libx265` needs `open-gop=0` for that.
+- Never rebuild from raw HEVC with MP4Box; it keeps only IDR seek points.
+
+### Folders and output
+
+- Folder → its `.mp4` files by name. Skips subfolders and names ending in `_fixed`, `_30fps` (or with a number after).
+- `--json`: folder → one line per video with its path in `video`. Single video → one indented object without it.
+- Folder exit code is 1 if any video failed.
+- Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
+
+### Exe window
+
+- Own window (drop, double-click) = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video or folder, then exit.
+- Shows a queue: videos can be dropped at any time, no Enter needed.
+- Takes a folder without Enter only if its path arrived in one piece (dropped): a typed path names its parent folders on the way.
+- All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open.
+- Ctrl+C cancels the current video, never ends the window.
+- Fixes run in the main thread, because Ctrl+C arrives there; reading the console and queueing run in threads.
+- Mouse selection is off: a click would freeze output, and the fix with it.
+- Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, drag in their folder, or drop several on the exe icon.
+- Draw only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
+- Version comes from package metadata → exe build needs `--copy-metadata tg-streamfix`, or window crashes at start; `--help` doesn't catch that.
+
+## Decisions
+
+- No settings file, output folder, quality or overwrite options until someone needs them.
+- FFmpeg and MP4Box stay separate installs: bundling adds size and licence obligations.
+- Fix 3 limits stay until a real file tests more. MKV only if wanted.
+- No silent switch from GPU to CPU.
+
+## Playback confirmed by user
+
+| File | Desktop | Phone |
+| --- | --- | --- |
+| `sample_a.mp4`, unfixed (header at end alone) | Plays | Plays |
+| `sample_b.mp4`, `sample_c.mp4`, unfixed | Fails | Plays |
+| `sample_b.mp4` after Fix 2, `sample_c.mp4` after Fix 3 | Plays | Plays |
+| Real video with 13.6 MiB header, unfixed | Fails | Plays |
+| Same video after Fix 3 (5.5 MiB) | Plays | Plays, jump works |
 
 ## Full-size sample videos
 

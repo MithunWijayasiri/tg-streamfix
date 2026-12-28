@@ -1,3 +1,4 @@
+import _winapi
 import json
 import shutil
 import signal
@@ -251,6 +252,32 @@ def test_json_crash(monkeypatch, tmp_path, capsys):
     with pytest.raises(ZeroDivisionError):
         run(monkeypatch, tmp_path / "sample_a.mp4", "--json")
     assert json.loads(capsys.readouterr().out)["error"] == "ZeroDivisionError('boom')"
+
+
+def test_json_without_access(monkeypatch, tmp_path, capsys):
+    def denied(path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(Path, "is_dir", denied)  # as before Python 3.14
+    assert run(monkeypatch, tmp_path / "sample_a.mp4", "--json") == 1
+    assert json.loads(capsys.readouterr().out)["error"] == "denied"
+
+
+def test_crash_does_not_stop_the_folder(monkeypatch, tmp_path, capsys):
+    def crash(path, *unused):
+        if path.name == "sample_a.mp4":
+            raise ZeroDivisionError("boom")
+
+    for name in ("sample_a.mp4", "sample_b.mp4"):
+        (tmp_path / name).touch()
+    monkeypatch.setattr(cli, "process", crash)
+    assert run(monkeypatch, tmp_path) == 1
+    captured = capsys.readouterr()
+    assert "Done       1 already fine, 1 failed" in captured.out
+    assert "ZeroDivisionError: boom" in captured.err
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    results = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    assert [result["error"] for result in results] == ["ZeroDivisionError('boom')", None]
 
 
 @needs_ffmpeg
@@ -680,3 +707,64 @@ def test_unreadable_file(monkeypatch, tmp_path, capsys):
 def test_missing_file(monkeypatch, tmp_path, capsys):
     assert run(monkeypatch, tmp_path / "sample_a.mp4") == 1
     assert "File not found" in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_folder(monkeypatch, tmp_path, capsys):
+    video = make_video(tmp_path).rename(tmp_path / "sample_b.mp4")
+    shutil.copy(video, tmp_path / "sample_b_fixed.mp4")
+    shutil.copy(video, tmp_path / "sample_b_30fps_2.mp4")
+    (tmp_path / "sample_a.mp4").write_bytes(b"broken")
+    (tmp_path / "notes.txt").touch()
+    (tmp_path / "more.mp4").mkdir()
+    before = set(tmp_path.iterdir())
+    assert run(monkeypatch, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert "Video      sample_a.mp4 (1 of 2)" in out
+    assert "Video      sample_b.mp4 (2 of 2)" in out
+    assert out.endswith("Done       1 fixed, 1 failed\n")
+    assert set(tmp_path.iterdir()) - before == {tmp_path / "sample_b_fixed_2.mp4"}
+
+
+@needs_ffmpeg
+def test_folder_json_has_one_line_per_video(monkeypatch, tmp_path, capsys):
+    video = make_video(tmp_path).rename(tmp_path / "sample_a.mp4")
+    shutil.copy(video, tmp_path / "sample_b.mp4")
+    assert run(monkeypatch, tmp_path, "--check", "--json") == 0
+    results = [json.loads(text) for text in capsys.readouterr().out.splitlines()]
+    assert [Path(r["video"]).name for r in results] == ["sample_a.mp4", "sample_b.mp4"]
+    assert [r["cause"] for r in results] == ["header_at_end"] * 2
+
+
+def test_folder_without_videos(monkeypatch, tmp_path, capsys):
+    (tmp_path / "sample_a_fixed.mp4").touch()
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    assert "No MP4 to fix in this folder." in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_folder_without_videos_is_not_counted_as_a_video(monkeypatch, tmp_path, capsys):
+    assert run(monkeypatch, tmp_path) == 1
+    captured = capsys.readouterr()
+    assert "No MP4 to fix in this folder." in captured.err
+    assert "Video" not in captured.out
+    assert "Done" not in captured.out
+
+
+def test_folder_reports_a_broken_link(monkeypatch, tmp_path, capsys):
+    target = tmp_path / "target"
+    target.mkdir()
+    _winapi.CreateJunction(str(target), str(tmp_path / "sample_a.mp4"))  # unlike a symlink, needs no extra rights
+    target.rmdir()
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    result = json.loads(capsys.readouterr().out)
+    assert Path(result["video"]).name == "sample_a.mp4"
+    assert result["error"] == "File not found."
+
+
+def test_unreadable_folder(monkeypatch, tmp_path, capsys):
+    def denied(folder):
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    assert run(monkeypatch, tmp_path, "--json") == 1
+    assert "Access is denied" in json.loads(capsys.readouterr().out)["error"]

@@ -7,6 +7,7 @@ import shutil
 import signal
 import sys
 import time
+import traceback
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import mkdtemp
@@ -16,6 +17,7 @@ from .detect import HEADER_LIMIT, Action, Video, decide, describe_streams, read_
 from .errors import StreamfixError
 from .fixes import (
     count_other_tracks,
+    expand,
     faststart,
     free_output_path,
     reencode_cpu,
@@ -26,6 +28,7 @@ from .fixes import (
     verify_seek_gap,
     verify_seek_points,
     verify_timing,
+    videos_in,
 )
 from .report import Report
 from .tools import find, status
@@ -70,6 +73,9 @@ def note(result: dict, label: str, text: str) -> None:
 
 def process(path: Path, args: argparse.Namespace, report: Report, result: dict) -> None:
     """Diagnose and fix one video. Fills `result`, which --json prints."""
+    if path.is_dir():
+        videos_in(path)  # says why if the folder can't be read
+        raise StreamfixError("No MP4 to fix in this folder. Subfolders and copies made by this tool are skipped.")
     if not path.is_file():
         raise StreamfixError("File not found.")
     if path.suffix.lower() != ".mp4":
@@ -243,12 +249,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
         prog="tg-streamfix",
         description="Fix an MP4 that won't stream in Telegram Desktop. The original is never changed.",
     )
-    parser.add_argument("video", type=Path, help="the MP4 file to fix")
+    parser.add_argument("video", type=Path, help="the MP4 file to fix, or a folder of them")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="only find the cause, don't write a fixed copy")
     mode.add_argument("--30fps", dest="fps30", action="store_true", help="re-encode to 30 fps on an Nvidia GPU")
     parser.add_argument("--cpu", action="store_true", help="with --30fps: use the CPU instead (very slow)")
-    parser.add_argument("--json", action="store_true", help="print the result as JSON")
+    parser.add_argument("--json", action="store_true", help="print the result as JSON, for a folder one line per video")
     args = parser.parse_args(argv)
     if args.cpu and not args.fps30:
         parser.error("--cpu only works together with --30fps")
@@ -256,11 +262,46 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 
 def run(argv: list[str]) -> int:
-    """Handle one video, named in `argv` along with the options."""
+    """Handle the video or folder named in `argv` along with the options."""
     args = parse(argv)
-    video = args.video.absolute()
+    path = args.video.absolute()
+    # Not Path.is_dir(): before Python 3.14 it can raise, for example without access, and --json would print nothing.
+    if not os.path.isdir(path):
+        return run_one(path, args, empty_result(), indent=1)
+
+    videos = expand(path)
+    if videos == [path]:  # nothing to fix in it, or no access
+        return run_one(path, args, {"video": str(path)} | empty_result(), indent=None)
+
+    # Imported here: it needs Windows.
+    from .window import Entry, State
+
+    entries = []
+    for number, video in enumerate(videos, 1):
+        if not args.json:
+            line("Video", f"{video.name} ({number} of {len(videos)})")
+        entry = Entry(str(video), result={"video": str(video)} | empty_result())
+        try:
+            run_one(video, args, entry.result, indent=None)
+        except Exception as error:  # the other videos still get their turn, as in the window
+            traceback.print_exc()
+            entry.result["error"] = repr(error)
+        entry.close()
+        entries.append(entry)
+        if not args.json:
+            print()
+    states = [entry.state for entry in entries]
+    if not args.json:
+        line("Done", ", ".join(f"{states.count(state)} {state.value[2]}" for state in State if state in states))
+    return int(State.FAILED in states)
+
+
+def empty_result() -> dict:
     keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error")
-    result: dict = dict.fromkeys(keys) | {"notes": []}
+    return dict.fromkeys(keys) | {"notes": []}
+
+
+def run_one(video: Path, args: argparse.Namespace, result: dict, indent: int | None) -> int:
     if not args.json:
         return handle(video, args, result)
     try:
@@ -271,4 +312,4 @@ def run(argv: list[str]) -> int:
         raise
     finally:
         # An unexpected exception still leaves one JSON object on stdout.
-        print(json.dumps(result, indent=1))
+        print(json.dumps(result, indent=indent))
