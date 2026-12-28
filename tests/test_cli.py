@@ -80,6 +80,9 @@ def test_json(monkeypatch, tmp_path, capsys):
     assert result["fix"] == "Fix 1"
     assert result["output"] == str(tmp_path / f"{path.stem}_fixed.mp4")
     assert result["error"] is None
+    assert result["notes"] == [
+        "Header position may not be the cause. If the copy won't play either, it is something else."
+    ]
     assert [t["kind"] for t in result["tracks"]] == ["vide", "soun", "soun"]
     assert not result["header"]["at_start"]
     assert result["copy"]["header"]["at_start"]
@@ -93,6 +96,29 @@ def test_json_failure(monkeypatch, tmp_path, capsys, reports):
     assert captured.err == ""
     assert (result["error"], result["header"]) == ("File not found.", None)
     assert result["report"] == str(reports / "report-1.txt")
+
+
+def test_json_without_reports_folder(monkeypatch, tmp_path, capsys):
+    path = tmp_path / "sample_a.mp4"
+    path.write_bytes(b"\0\0\0\x08moov\0\0\0\x08mdat")
+    monkeypatch.setattr("tg_streamfix.detect.read_streams", lambda *args: [])
+    monkeypatch.setattr("tg_streamfix.detect.read_tracks", lambda *args: [])
+    monkeypatch.setenv("LOCALAPPDATA", str(path))
+    with pytest.raises(OSError):
+        run(monkeypatch, path, "--json")
+    result = json.loads(capsys.readouterr().out)
+    assert result["header"]["at_start"]
+    assert result["error"]
+
+
+def test_json_crash(monkeypatch, tmp_path, capsys):
+    def crash(*unused):
+        raise ZeroDivisionError("boom")
+
+    monkeypatch.setattr("tg_streamfix.cli.process", crash)
+    with pytest.raises(ZeroDivisionError):
+        run(monkeypatch, tmp_path / "sample_a.mp4", "--json")
+    assert json.loads(capsys.readouterr().out)["error"] == "ZeroDivisionError('boom')"
 
 
 @needs_ffmpeg
