@@ -103,7 +103,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
                 apply(video, target, report)
                 copy = verify(video, target, report)
                 if reencoded:
-                    verify_seek_gap(copy)
+                    verify_seek_gap(video, copy)
                 else:
                     verify_seek_points(video, copy)
                 if apply is retime:

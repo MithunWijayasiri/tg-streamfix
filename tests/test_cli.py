@@ -212,11 +212,13 @@ def test_30fps_on_cpu(monkeypatch, tmp_path, capsys):
 
 
 @needs_ffmpeg
+@needs_mp4box
 def test_30fps_without_gpu(monkeypatch, tmp_path, capsys):
     def fail(step, *args):
+        assert step == "Checking the GPU"
         raise StreamfixError(f"{step} failed.")
 
-    path = make_video(tmp_path)
+    path = make_video(tmp_path, "-r", "60")
     monkeypatch.setattr(fixes, "run", fail)
     assert run(monkeypatch, path, "--30fps") == 1
     assert "GPU encoding not available" in capsys.readouterr().err
