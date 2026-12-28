@@ -5,6 +5,7 @@ import subprocess
 import pytest
 
 from tg_streamfix.boxes import read_boxes
+from tg_streamfix import fixes
 from tg_streamfix.cli import FIXES, main
 from tg_streamfix.detect import Action, find_header
 from tg_streamfix.errors import StreamfixError
@@ -192,6 +193,41 @@ def test_fix_3(monkeypatch, tmp_path, tmp_path_factory, capsys):
     assert len(after.timing) <= 2  # the last frame may differ
     assert after.seek_points == before.seek_points > 1
     assert path.read_bytes() == original
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_30fps_on_cpu(monkeypatch, tmp_path, capsys):
+    path = make_uneven_video(tmp_path)
+    original = path.read_bytes()
+    assert run(monkeypatch, path, "--30fps", "--cpu") == 0
+    assert "30 fps     re-encode, this can take long... 0.0 MB, OK" in capsys.readouterr().out
+    fixed = tmp_path / f"{path.stem}_30fps.mp4"
+    assert sorted(tmp_path.iterdir()) == sorted([path, fixed])
+    track = next(t for t in read_tracks(fixed, read_boxes(fixed)) if t.kind == "vide")
+    assert track.summary()["samples"] == pytest.approx(150, abs=1)
+    assert track.timing[0][1] / track.timescale == pytest.approx(1001 / 30000)
+    assert track.seek_points >= 3
+    assert path.read_bytes() == original
+
+
+@needs_ffmpeg
+def test_30fps_without_gpu(monkeypatch, tmp_path, capsys):
+    def fail(step, *args):
+        raise StreamfixError(f"{step} failed.")
+
+    path = make_video(tmp_path)
+    monkeypatch.setattr(fixes, "run", fail)
+    assert run(monkeypatch, path, "--30fps") == 1
+    assert "GPU encoding not available" in capsys.readouterr().err
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("options", [["--cpu"], ["--check", "--30fps"]])
+def test_bad_options(monkeypatch, tmp_path, options):
+    with pytest.raises(SystemExit) as stop:
+        run(monkeypatch, tmp_path / "sample_a.mp4", *options)
+    assert stop.value.code == 2
 
 
 @needs_ffmpeg

@@ -10,8 +10,8 @@ VIDEO = {"codec_type": "video", "codec_name": "hevc", "duration": "60.0"}
 AUDIO = {"codec_type": "audio", "codec_name": "aac", "duration": "60.0"}
 
 
-def track(kind="vide", timing=((100, 10),), offsets=(), start=0, has_cuts=False, seek_points=5):
-    return Track(kind, 1000, list(timing), list(offsets), start, has_cuts, 1, 1, seek_points, largest_seek_gap=20)
+def track(kind="vide", timing=((100, 10),), offsets=(), start=0, has_cuts=False, seek_points=5, gap=20):
+    return Track(kind, 1000, list(timing), list(offsets), start, has_cuts, 1, 1, seek_points, largest_seek_gap=gap)
 
 
 def video(tmp_path, streams=(VIDEO, AUDIO), tracks=(track(), track("soun")), at_start=True):
@@ -20,7 +20,10 @@ def video(tmp_path, streams=(VIDEO, AUDIO), tracks=(track(), track("soun")), at_
 
 def verify(monkeypatch, tmp_path, **copy):
     monkeypatch.setattr(fixes, "read_video", lambda path, report: video(tmp_path, **copy))
-    return fixes.verify(video(tmp_path), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+    source = video(tmp_path)
+    result = fixes.verify(source, tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+    fixes.verify_seek_points(source, result)
+    return result
 
 
 def test_accepts_reordered_tracks_and_small_duration_change(monkeypatch, tmp_path):
@@ -71,3 +74,22 @@ def test_rejects_changed_timing(tmp_path, changed, message):
 def test_retime_refuses_untested_videos(tmp_path, streams, message):
     with pytest.raises(StreamfixError, match=message):
         fixes.retime(video(tmp_path, streams=streams), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+
+
+def test_rejects_reencoded_copy_with_few_seek_points(tmp_path):
+    fixes.verify_seek_gap(video(tmp_path, tracks=[track("soun", gap=1), track(gap=60)]))
+    with pytest.raises(StreamfixError, match="up to 61 frames apart"):
+        fixes.verify_seek_gap(video(tmp_path, tracks=[track(gap=61)]))
+
+
+@pytest.mark.parametrize(
+    ("streams", "message"),
+    [
+        ([AUDIO], "no video track"),
+        ([VIDEO | {"r_frame_rate": "30/1"}], "already 30 fps"),
+        ([VIDEO | {"r_frame_rate": "60/1"}], "bitrate of the video is unknown"),
+    ],
+)
+def test_reencode_refuses(tmp_path, streams, message):
+    with pytest.raises(StreamfixError, match=message):
+        fixes.reencode_cpu(video(tmp_path, streams=streams), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
