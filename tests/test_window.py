@@ -1,4 +1,6 @@
 import time
+import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -96,6 +98,11 @@ def test_says_that_only_the_first_of_several_is_taken(state):
         shown.queue[0].state = state
         shown.queue[0].result["output"] = "sample_a_fixed.mp4"
     assert "only the first of several" in text_of(shown)
+
+
+def test_shows_the_version():
+    version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    assert f"tg-streamfix · v{version}" in text_of(Window(lambda video, result: None))
 
 
 def test_empty_window_stays_open(monkeypatch):

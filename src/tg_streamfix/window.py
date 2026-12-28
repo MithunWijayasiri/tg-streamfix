@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass, field
 from enum import Enum
+from importlib.metadata import version
 from io import StringIO
 from pathlib import Path
 from queue import Empty, Queue
@@ -38,7 +39,7 @@ SMALL_LOGO = """\
 ╔╦╗╔═╗  ╔═╗╔╦╗╦═╗╔═╗╔═╗╔╦╗╔═╗╦═╗ ╦
  ║ ║ ╦  ╚═╗ ║ ╠╦╝║╣ ╠═╣║║║╠╣ ║╔╩╦╝
  ╩ ╚═╝  ╚═╝ ╩ ╩╚═╚═╝╩ ╩╩ ╩╚  ╩╩ ╚═""".splitlines()
-CREDIT = "by Mithun Wijayasiri · github.com/MithunWijayasiri/tg-streamfix"
+CREDIT = f"by Mithun Wijayasiri · github.com/MithunWijayasiri/tg-streamfix · v{version('tg-streamfix')}"
 LOGO_COLORS = ["143;220;255", "111;205;251", "80;188;245", "54;169;234", "39;149;218", "31;128;194"]
 
 PLAIN, GREY, RED, GREEN, YELLOW, BLUE, WHITE = "0", "90", "91", "92", "93", "94", "97"

@@ -36,7 +36,7 @@ Release: bump `version` in `pyproject.toml`, merge, user pushes matching tag (`v
 - Never change or overwrite the original video.
 - Exe in its own window (drop, double-click) shows a queue: videos can be dropped at any time, no Enter needed. All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open. Ctrl+C cancels the current video, never ends the window. Own window = frozen, stdin and stdout terminals, console has only the onefile exe's 2 processes. Never from terminal, script, pipe or agent → one video, then exit.
 - Fixes run in the window's main thread, because Ctrl+C arrives there; reading the console and queueing run in threads. Mouse selection is off: a click would freeze output, and the fix with it.
-- Window draws only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
+- Window shows version from package metadata → exe build needs `--copy-metadata tg-streamfix`, or window crashes at start; `--help` doesn't catch that. Draws only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
 - Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, or drop several on the exe icon.
 - Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
 - Standard library only at runtime.
