@@ -55,6 +55,7 @@ def test_rejects_bad_copy(monkeypatch, tmp_path, copy, message):
         ({"start": 0.1}, "timing moved"),
         ({"has_cuts": True}, "cuts in its edit list"),
         ({"timing": [(99, 10)]}, "data is missing"),
+        ({"offsets": [(1, 10), (99, 0)]}, "shown at the same time"),  # 10 ms is within the allowed shift
     ],
 )
 def test_rejects_changed_timing(tmp_path, changed, message):
@@ -68,8 +69,8 @@ def test_rejects_changed_timing(tmp_path, changed, message):
     [
         ([VIDEO, AUDIO, AUDIO], "exactly one video and one audio"),
         ([VIDEO], "exactly one video and one audio"),
-        ([VIDEO | {"codec_name": "h264"}, AUDIO], "only HEVC video with AAC"),
-        ([VIDEO, AUDIO | {"codec_name": "opus"}], "only HEVC video with AAC"),
+        ([VIDEO | {"codec_name": "av1"}, AUDIO], "only H.264 or HEVC video with AAC"),
+        ([VIDEO, AUDIO | {"codec_name": "opus"}], "only H.264 or HEVC video with AAC"),
     ],
 )
 def test_retime_refuses_untested_videos(tmp_path, streams, message):
@@ -89,14 +90,20 @@ def test_rejects_reencoded_copy_with_few_seek_points(tmp_path):
         ([AUDIO], "no video track"),
         ([AUDIO, COVER], "no video track"),
         ([VIDEO | {"r_frame_rate": "30/1", "avg_frame_rate": "30/1"}], "already 30 fps"),
-        ([VIDEO | {"r_frame_rate": "60/1"}], "bitrate of the video is unknown"),
+        ([VIDEO | {"r_frame_rate": "60/1"}, AUDIO], "bitrate of the video is unknown"),
         # starts at 30 fps and goes on at 60
-        ([VIDEO | {"r_frame_rate": "30/1", "avg_frame_rate": "45/1"}], "bitrate of the video is unknown"),
+        ([VIDEO | {"r_frame_rate": "30/1", "avg_frame_rate": "45/1"}, AUDIO], "bitrate of the video is unknown"),
     ],
 )
 def test_reencode_refuses(tmp_path, streams, message):
     with pytest.raises(StreamfixError, match=message):
         fixes.reencode_cpu(video(tmp_path, streams=streams), tmp_path / "out.mp4", Report(tmp_path / "sample_a.mp4"))
+
+
+def test_works_out_missing_video_bitrate(tmp_path):
+    source = video(tmp_path, streams=[COVER, VIDEO, AUDIO | {"bit_rate": "1000"}])
+    source.path.write_bytes(bytes(75_000))  # 10000 bit/s over 60 s
+    assert fixes.video_bitrate(source, VIDEO) == 9000
 
 
 def test_reencode_skips_cover_art(monkeypatch, tmp_path):
