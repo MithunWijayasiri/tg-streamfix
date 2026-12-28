@@ -14,4 +14,5 @@ dist/
 *.hevc
 *.aac
 reports/
+*_report*.txt
 samples/

@@ -60,9 +60,13 @@ def mb(size: int) -> str:
 
 
 def save_report(report: Report, result: dict, file=None) -> None:
-    path = report.save()
+    try:
+        path = report.save()
+    except OSError as error:  # such as a folder without write access; the result still counts
+        note(result, "Note", f"Could not save a report beside the video: {error.strerror}")
+        return
     result["report"] = str(path)
-    line("Report", rf"%LOCALAPPDATA%\tg-streamfix\reports\{path.name}", file=file)
+    line("Report", str(path), file=file)
 
 
 def note(result: dict, label: str, text: str) -> None:
@@ -197,8 +201,10 @@ def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
         result["error"] = str(error)
         line("Failed", str(error), RED, file=sys.stderr)
         # An OSError's full text holds the path in an escaped form the report can't filter.
-        report.add(f"Failed: {error.strerror if isinstance(error, OSError) else error}")
-        save_report(report, result, file=sys.stderr)
+        reason = error.strerror if isinstance(error, OSError) else error
+        if report.parts:  # else nothing was read, as with a wrong path, and the message says it all
+            report.add(f"Failed: {reason}")
+            save_report(report, result, file=sys.stderr)
         return 1
     return 0
 

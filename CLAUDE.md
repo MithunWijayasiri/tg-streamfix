@@ -20,7 +20,7 @@ tg-streamfix samples
 - `src/tg_streamfix/detect.py`: `Video` (header, streams, tracks), ffprobe reading, decision rules, `HEADER_LIMIT`
 - `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names, videos in a folder
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box, progress bar
-- `src/tg_streamfix/report.py`: reports in `%LOCALAPPDATA%\tg-streamfix\reports`, no file names, paths or metadata tags
+- `src/tg_streamfix/report.py`: report beside the video (`sample_a_report.txt`), no file names, paths or metadata tags inside
 - `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, `own_window()`
 - `src/tg_streamfix/window.py`: the exe's own window: queue, page, dropped and typed paths, closing. Gets progress through `tools.screen`
 - `src/tg_streamfix/__main__.py`: PyInstaller entry point (absolute import), `python -m tg_streamfix`
@@ -81,6 +81,7 @@ Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`),
 - Folder → its `.mp4` files by name. Skips subfolders and names ending in `_fixed`, `_30fps` (or with a number after).
 - `--json`: folder → one line per video with its path in `video`. Single video → one indented object without it.
 - Folder exit code is 1 if any video failed.
+- Report saved only once something was read from the video: a wrong path or empty folder leaves none. Folder without write access → a note instead.
 - Progress only when stdout is a terminal. Piped output and `--json` carry none; reports never do.
 
 ### Exe window

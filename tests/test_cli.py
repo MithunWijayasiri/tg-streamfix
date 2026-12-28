@@ -166,16 +166,17 @@ def test_piped_output_has_no_progress(monkeypatch, tmp_path, capsys):
 
 
 @needs_ffmpeg
-def test_nothing_to_fix(monkeypatch, tmp_path, capsys, reports):
+def test_nothing_to_fix(monkeypatch, tmp_path, capsys):
     path = make_video(tmp_path, "-movflags", "+faststart")
     assert run(monkeypatch, path) == 0
     out = capsys.readouterr().out
     assert "at start" in out
     assert "MPEG4, 30 fps, AAC" in out
     assert "Result     No known issue found." in out
-    assert r"reports\report-1.txt" in out
-    assert list(tmp_path.iterdir()) == [path]
-    assert "No known issue found" in (reports / "report-1.txt").read_text("utf-8")
+    report = tmp_path / f"{path.stem}_report.txt"
+    assert f"Report     {report}" in out
+    assert sorted(tmp_path.iterdir()) == sorted([path, report])
+    assert "No known issue found" in report.read_text("utf-8")
 
 
 @needs_ffmpeg
@@ -222,26 +223,31 @@ def test_json_keeps_why_fix_2_failed(monkeypatch, tmp_path, capsys):
     assert "Regrouping failed." in result["notes"]
 
 
-def test_json_failure(monkeypatch, tmp_path, capsys, reports):
+def test_json_failure(monkeypatch, tmp_path, capsys):
     assert run(monkeypatch, tmp_path / "sample_a.mp4", "--json") == 1
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     assert captured.err == ""
     assert (result["error"], result["header"]) == ("File not found.", None)
-    assert result["report"] == str(reports / "report-1.txt")
+    assert result["report"] is None  # nothing was read
+    assert list(tmp_path.iterdir()) == []
 
 
-def test_json_without_reports_folder(monkeypatch, tmp_path, capsys):
+def test_json_when_the_report_cannot_be_saved(monkeypatch, tmp_path, capsys):
     path = tmp_path / "sample_a.mp4"
     path.write_bytes(b"\0\0\0\x08moov\0\0\0\x08mdat")
     monkeypatch.setattr("tg_streamfix.detect.read_streams", lambda *args: [])
     monkeypatch.setattr("tg_streamfix.detect.read_tracks", lambda *args: [])
-    monkeypatch.setenv("LOCALAPPDATA", str(path))
-    with pytest.raises(OSError):
-        run(monkeypatch, path, "--json")
+
+    def denied(report):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Report, "save", denied)
+    assert run(monkeypatch, path, "--json") == 0
     result = json.loads(capsys.readouterr().out)
     assert result["header"]["at_start"]
-    assert result["error"]
+    assert result["report"] is None
+    assert result["notes"] == ["Could not save a report beside the video: Permission denied"]
 
 
 def test_json_crash(monkeypatch, tmp_path, capsys):
@@ -281,7 +287,7 @@ def test_crash_does_not_stop_the_folder(monkeypatch, tmp_path, capsys):
 
 
 @needs_ffmpeg
-def test_fix_1(monkeypatch, tmp_path, capsys, reports):
+def test_fix_1(monkeypatch, tmp_path, capsys):
     path = make_video(tmp_path)
     original = path.read_bytes()
     assert run(monkeypatch, path) == 0
@@ -293,7 +299,6 @@ def test_fix_1(monkeypatch, tmp_path, capsys, reports):
     assert sorted(tmp_path.iterdir()) == sorted([path, *fixed])
     assert all(find_header(read_boxes(f)).at_start for f in fixed)
     assert path.read_bytes() == original
-    assert not reports.exists()
 
 
 @needs_ffmpeg
@@ -557,11 +562,6 @@ def test_retime_with_a_start_between_ticks_of_the_copy(tmp_path, rate):
     assert copy.sample_times() == pytest.approx(read_track(path, "vide").sample_times(), abs=0.001)
 
 
-def make_video_with_audio_times(folder, times):
-    even, path = make_h264_video(folder), folder / "sample_a.mp4"
-    subprocess.run(
-        ["ffmpeg", "-v", "error", "-i", str(even), "-c", "copy", "-bsf:a", f"setts=ts={times}", str(path)], check=True
-    )
 @needs_ffmpeg
 @needs_mp4box
 def test_retime_with_opus_and_ticks_longer_than_the_copys(tmp_path):
@@ -583,6 +583,11 @@ def test_retime_with_opus_and_ticks_longer_than_the_copys(tmp_path):
     assert read_track(target, "soun").sample_times() == read_track(path, "soun").sample_times()
 
 
+def make_video_with_audio_times(folder, times):
+    even, path = make_h264_video(folder), folder / "sample_a.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(even), "-c", "copy", "-bsf:a", f"setts=ts={times}", str(path)], check=True
+    )
     return path
 
 
@@ -655,7 +660,7 @@ def test_30fps_without_gpu(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(fixes, "run", fail)
     assert run(monkeypatch, path, "--30fps") == 1
     assert "GPU encoding not available" in capsys.readouterr().err
-    assert list(tmp_path.iterdir()) == [path]
+    assert sorted(tmp_path.iterdir()) == sorted([path, tmp_path / f"{path.stem}_report.txt"])
 
 
 @pytest.mark.parametrize("options", [["--cpu"], ["--check", "--30fps"]])
@@ -667,22 +672,24 @@ def test_bad_options(monkeypatch, tmp_path, options):
 
 @needs_ffmpeg
 @needs_mp4box
-def test_still_too_big(monkeypatch, tmp_path, capsys, reports):
+def test_still_too_big(monkeypatch, tmp_path, capsys):
     path = make_video(tmp_path)
     monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", 100)
     assert run(monkeypatch, path) == 1
     captured = capsys.readouterr()
     assert "still too big" in captured.out
     assert "Failed     Cannot rebuild safely: it needs exactly one video and one audio track." in captured.err
-    assert list(tmp_path.iterdir()) == [path]
-    report = (reports / "report-1.txt").read_text("utf-8")
+    saved = tmp_path / f"{path.stem}_report.txt"
+    assert f"Report     {saved}" in captured.err
+    assert sorted(tmp_path.iterdir()) == sorted([path, saved])
+    report = saved.read_text("utf-8")
     assert "MP4Box" in report
     for private in (path.stem, str(tmp_path), tmp_path.as_posix(), "private title"):
         assert private not in report
 
 
 @needs_ffmpeg
-def test_fix_fails(monkeypatch, tmp_path, capsys, reports):
+def test_fix_fails(monkeypatch, tmp_path, capsys):
     def fail(source, target, report):
         target.write_bytes(b"partial")
         raise StreamfixError("Moving the header failed.")
@@ -691,8 +698,9 @@ def test_fix_fails(monkeypatch, tmp_path, capsys, reports):
     monkeypatch.setitem(FIXES, Action.FASTSTART, [("Fix 1", "move header to start", fail)])
     assert run(monkeypatch, path) == 1
     assert "move header to start... failed" in capsys.readouterr().out
-    assert list(tmp_path.iterdir()) == [path]
-    assert "Failed: Moving the header failed." in (reports / "report-1.txt").read_text("utf-8")
+    report = tmp_path / f"{path.stem}_report.txt"
+    assert sorted(tmp_path.iterdir()) == sorted([path, report])
+    assert "Failed: Moving the header failed." in report.read_text("utf-8")
 
 
 @pytest.mark.parametrize(

@@ -306,11 +306,11 @@ def test_long_reason_is_shortened_when_the_queue_does_not_fit():
     shown = Window(lambda video, result: None)
     shown.add(["sample_a.mp4", "sample_b.mp4"])
     shown.queue[0].state = State.FAILED
-    shown.queue[0].result.update(error="broken " * 90, report="report-1.txt")
+    shown.queue[0].result.update(error="broken " * 90, report=r"C:\videos\sample_a_report.txt")
     shown.queue[1].state = State.RUNNING
     text = text_of(shown, 79, 25)
     assert "sample_a.mp4 " in text and "failed: broken" in text and "broken…" in text
-    assert "details in report-1.txt" in text
+    assert r"details in C:\videos\sample_a_report.txt" in text
     assert "sample_b.mp4 " in text and "more not shown" not in text
 
 

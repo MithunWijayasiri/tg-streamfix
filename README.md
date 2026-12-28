@@ -133,7 +133,7 @@ The copy is saved next to the original (`sample_a_fixed.mp4`, or `sample_a_30fps
 
 ## Reports
 
-If a fix fails or no known issue is found, a report is saved in `%LOCALAPPDATA%\tg-streamfix\reports`. It holds technical details about the video and the commands that were run. File names, folder paths and metadata tags are left out.
+If a fix fails or no known issue is found, a report is saved next to the video, such as `sample_a_report.txt`, and its path is shown. It holds technical details about the video and the commands that were run. File names, folder paths and metadata tags are left out.
 
 If you use Claude Code, the `debug-video` skill in this repo helps to find the cause from there.
 

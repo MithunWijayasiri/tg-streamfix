@@ -85,7 +85,7 @@ class Entry:
     def outcome(self) -> list[tuple[str, str]]:
         """What to say about a finished video, and in which colour."""
         result, color = self.result, self.state.value[1]
-        report = Path(result["report"]).name if result.get("report") else ""
+        report = result.get("report")
         main = {
             State.FIXED: lambda: f"fixed, saved as {Path(result['output']).name}",
             State.FINE: lambda: "no known issue found",
