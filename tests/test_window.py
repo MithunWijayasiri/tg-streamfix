@@ -157,6 +157,32 @@ def test_unfinished_path_is_checked_once(monkeypatch):
     assert checked == ["C:\\sample_x"]
 
 
+def test_dropped_video_is_not_held_up_by_earlier_text(monkeypatch, tmp_path):
+    dropped = tmp_path / "sample_a.mp4"
+    dropped.touch()
+
+    def keys():
+        yield f'"{tmp_path}"'  # a folder
+        time.sleep(0.2)
+        assert shown.queue == []
+        yield f'"{dropped}"'  # no Enter
+
+    monkeypatch.setattr(window, "read_console", keys)
+    monkeypatch.setattr(window, "CLOSE_AFTER", 1)
+    seen = []
+    shown = Window(lambda video, result: seen.append(video))
+    end = time.monotonic() + 5
+
+    def sleep(seconds, sleep=time.sleep):
+        if time.monotonic() > end:
+            raise Stopped
+        sleep(seconds)
+
+    monkeypatch.setattr("time.sleep", sleep)
+    shown.run([])
+    assert seen == [str(tmp_path), str(dropped)]
+
+
 def test_goes_on_after_failures(monkeypatch):
     def handle(video, result):
         if video == "sample_a.mp4":
@@ -230,11 +256,23 @@ def test_long_queue_keeps_the_failed_and_the_current_video_in_view():
     assert "more not shown" in text
 
 
+def test_long_reason_is_shortened_when_the_queue_does_not_fit():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4", "sample_b.mp4"])
+    shown.queue[0].state = State.FAILED
+    shown.queue[0].result.update(error="broken " * 90, report="report-1.txt")
+    shown.queue[1].state = State.RUNNING
+    text = text_of(shown, 79, 25)
+    assert "sample_a.mp4 " in text and "failed: broken" in text and "broken…" in text
+    assert "details in report-1.txt" in text
+    assert "sample_b.mp4 " in text and "more not shown" not in text
+
+
 def test_tall_result_does_not_hide_shorter_ones():
     shown = Window(lambda video, result: None)
     shown.add([f"sample_{i}.mp4" for i in range(20)])
-    for entry in shown.queue[:2]:
+    for entry in shown.queue[:5]:
         entry.state, entry.result["error"] = State.FAILED, "broken " * 90
-    text = text_of(shown)
-    assert "sample_1.mp4 " in text and "sample_0.mp4 " not in text
-    assert "sample_2.mp4 " in text
+    text = text_of(shown, height=31)
+    assert "sample_4.mp4 " in text and "sample_0.mp4 " not in text
+    assert "sample_5.mp4 " in text

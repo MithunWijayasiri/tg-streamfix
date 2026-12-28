@@ -255,7 +255,8 @@ class Window(tools.Screen):
                     checked = self.typed
                     videos = split_paths(checked)
                     # Not Path.is_file(): before Python 3.14 it can raise, for example without access, and end this thread.
-                    if videos and all(os.path.isfile(video) for video in videos):
+                    # Only the last one: text left from before, such as a folder, must not hold up a dropped video.
+                    if videos and os.path.isfile(videos[-1]):
                         self.add(videos)
                         self.typed = checked = ""
                 self.draw()  # also when the window was resized
@@ -337,6 +338,8 @@ class Window(tools.Screen):
         """The queue. If it doesn't fit, the current video and the failed ones go first."""
         name_width = max(16, min(36, max(sum(map(char_width, Path(entry.path).name)) for entry in self.queue)))
         blocks = [self.block(entry, name_width, width) for entry in self.queue]
+        if sum(map(len, blocks)) > height:  # shorten long reasons; the last line names the report
+            blocks = [[*block[:2], [*block[2], ("…", GREY)], block[-1]] if len(block) > 4 else block for block in blocks]
         if sum(map(len, blocks)) <= height:
             return [line for block in blocks for line in block]
         states = [entry.state for entry in self.queue]
