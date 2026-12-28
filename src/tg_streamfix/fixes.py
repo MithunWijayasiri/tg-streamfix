@@ -5,13 +5,16 @@ from pathlib import Path
 from .detect import Video, read_video
 from .errors import StreamfixError
 from .report import Report
-from .tools import run
+from .tools import find, run
 
 TRACK_TYPES = ("video", "audio", "subtitle")
 # Without -map, FFmpeg keeps only one track per type.
 MAPS = ["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"]
 MAX_DURATION_CHANGE = 0.1  # seconds
 MAX_TIME_SHIFT = 0.05  # seconds a single frame may move
+SEEK_GAP = 60  # frames between seek points after re-encoding, 2 seconds at 30 fps
+
+GPU_MISSING = "GPU encoding not available. Update the Nvidia driver, or run again with --cpu (very slow)."
 
 
 def faststart(source: Video, target: Path, report: Report) -> None:
@@ -53,6 +56,44 @@ def retime(source: Video, target: Path, report: Report) -> None:
     interleave(step, target, report)
 
 
+def reencode_gpu(source: Video, target: Path, report: Report) -> None:
+    test = ["-v", "error", "-f", "lavfi", "-i", "color=size=256x256:duration=0.1"]
+    try:
+        run("Checking the GPU", "ffmpeg", [*test, "-c:v", "hevc_nvenc", "-f", "null", "-"], report)
+    except StreamfixError:
+        raise StreamfixError(GPU_MISSING) from None
+    encoder = ["hevc_nvenc", "-preset", "p5", "-rc", "vbr", "-spatial-aq", "1"]
+    reencode(source, target, report, ["-hwaccel", "cuda"], encoder)
+
+
+def reencode_cpu(source: Video, target: Path, report: Report) -> None:
+    # Open GOPs would make the distance between seek points vary.
+    reencode(source, target, report, [], ["libx265", "-x265-params", "log-level=error:open-gop=0"])
+
+
+def reencode(source: Video, target: Path, report: Report, decoder: list[str], encoder: list[str]) -> None:
+    """Encode the first video track again at 30 fps and about the same bitrate. Other tracks are copied."""
+    video = next((s for s in source.streams if s["codec_type"] == "video"), None)
+    if video is None:
+        raise StreamfixError("There is no video track to re-encode.")
+    rate = Fraction(video["r_frame_rate"])
+    if rate <= 30:
+        raise StreamfixError("The video is already 30 fps or lower.")
+    if "bit_rate" not in video:
+        raise StreamfixError("Cannot re-encode: the bitrate of the video is unknown.")
+    find("MP4Box")  # fail now, not after a long encode
+    bitrate = int(video["bit_rate"])
+    fps = "30000/1001" if rate.denominator == 1001 else "30"
+
+    step = target.with_name("step.mp4")
+    args = ["-v", "warning", *decoder, "-i", str(source.path), *MAPS, "-c", "copy", "-c:v:0", *encoder]
+    args += ["-filter:v:0", f"fps={fps}", "-g:v:0", str(SEEK_GAP), "-tag:v:0", "hvc1"]
+    args += ["-b:v:0", str(bitrate), "-maxrate:v:0", str(bitrate * 2), "-bufsize:v:0", str(bitrate * 4)]
+    # FFmpeg alone can store every audio packet separately, which keeps the header of long videos too big.
+    run("Re-encoding", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report)
+    interleave(step, target, report)
+
+
 def snap(frame: Fraction) -> str:
     """FFmpeg filter that moves each packet to the nearest multiple of `frame`, given in the track's ticks.
 
@@ -74,10 +115,20 @@ def verify(source: Video, target: Path, report: Report) -> Video:
             raise StreamfixError(f"The fixed copy was rejected: it has {len(after)} of {len(before)} {kind} tracks.")
         if any(abs(a - b) > MAX_DURATION_CHANGE for a, b in zip(before, after)):
             raise StreamfixError(f"The fixed copy was rejected: the length of its {kind} changed.")
+    return copy
+
+
+def verify_seek_points(source: Video, copy: Video) -> None:
     wanted, kept = seek_points(source), seek_points(copy)
     if kept < wanted:
         raise StreamfixError(f"The fixed copy was rejected: it has {kept} of {wanted} seek points.")
-    return copy
+
+
+def verify_seek_gap(copy: Video) -> None:
+    """A re-encoded copy has its own seek points, so their number can't be compared with the original."""
+    gap = next(t.largest_seek_gap for t in copy.tracks if t.kind == "vide")
+    if gap > SEEK_GAP:
+        raise StreamfixError(f"The fixed copy was rejected: its seek points are up to {gap} frames apart.")
 
 
 def verify_timing(source: Video, copy: Video, report: Report) -> None:
@@ -105,6 +156,6 @@ def count_other_tracks(streams: list[dict]) -> int:
     return sum(s["codec_type"] not in TRACK_TYPES for s in streams)
 
 
-def free_output_path(video: Path) -> Path:
-    names = itertools.chain(["_fixed"], (f"_fixed_{i}" for i in itertools.count(2)))
+def free_output_path(video: Path, suffix: str) -> Path:
+    names = itertools.chain([suffix], (f"{suffix}_{i}" for i in itertools.count(2)))
     return next(p for name in names if not (p := video.with_name(f"{video.stem}{name}.mp4")).exists())

@@ -15,13 +15,17 @@ MISSING = {
 }
 
 
-def run(step: str, tool: str, args: list[str], report: Report) -> str:
-    """Run a video tool and return its output. `step` names the work in the error message."""
+def find(tool: str) -> str:
     exe = shutil.which(tool) or shutil.which(tool, path=GPAC_FOLDER)
     if exe is None:
         raise StreamfixError(MISSING[tool])
+    return exe
+
+
+def run(step: str, tool: str, args: list[str], report: Report) -> str:
+    """Run a video tool and return its output. `step` names the work in the error message."""
     result = subprocess.run(
-        [exe, *args], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace"
+        [find(tool), *args], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace"
     )
     # stdout stays out of the report: ffprobe prints metadata tags there.
     messages = re.sub(r"\x1b\[[\d;]*m", "", result.stderr).strip()
