@@ -10,7 +10,7 @@ from .report import Report
 
 GPAC_FOLDER = r"C:\Program Files\GPAC"  # its installer does not always add it to PATH
 
-FFMPEG_MISSING = "FFmpeg not found. Run: winget install --id Gyan.FFmpeg, then reopen the terminal."
+FFMPEG_MISSING = "FFmpeg not found. Run: winget install --id Gyan.FFmpeg, then close this window and try again in a new one."
 MISSING = {
     "ffmpeg": FFMPEG_MISSING,
     "ffprobe": FFMPEG_MISSING,

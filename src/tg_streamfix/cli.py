@@ -66,7 +66,7 @@ def save_report(report: Report, result: dict, file=None) -> None:
 
 
 def note(result: dict, label: str, text: str) -> None:
-    """A warning after a fix, printed and kept for --json."""
+    """A warning, printed and kept for --json."""
     result["notes"].append(text)
     line(label, text, YELLOW)
 
@@ -91,8 +91,8 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
         line("", "the header gives no video length")
 
     action = decide(header, video.no_length)
-    no_length_only = video.no_length and action is Action.FASTSTART  # a header too big still wins
-    result["cause"] = "no_video_length" if no_length_only else CAUSES.get(action)
+    # A header too big still wins.
+    result["cause"] = "no_video_length" if video.no_length and action is Action.FASTSTART else CAUSES.get(action)
     if args.fps30:
         apply = reencode_cpu if args.cpu else reencode_gpu
         fix(video, [("30 fps", "re-encode, this can take long", apply)], report, result)
@@ -146,7 +146,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
                     show("checking the copy...")
                     copy = verify(video, target, report)
                     if reencoded:
-                        verify_seek_gap(copy)
+                        verify_seek_gap(video, copy)
                     else:
                         verify_seek_points(video, copy)
                     if apply is retime:
@@ -157,7 +157,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
             # MP4Box can't read a header that times too few samples. FFmpeg can, so Fix 3 still gets its turn.
             if apply is regroup and isinstance(error, StreamfixError):
                 print("failed")
-                line("", str(error), YELLOW)
+                note(result, "", str(error))
                 report.add(f"{label} failed: {error}")
                 continue
             print("failed\n")
@@ -198,7 +198,8 @@ def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
 
 def own_window() -> bool:
     """Whether the console window closes when the exe ends, as after dropping a video on it."""
-    if not (getattr(sys, "frozen", False) and sys.stdin.isatty() and sys.stdout.isatty()):
+    # stdin is None when a script starts the exe with it closed.
+    if not (getattr(sys, "frozen", False) and sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
         return False
     kernel32 = ctypes.windll.kernel32
     # A CREATE_NO_WINDOW console passes isatty() but has no window, so nobody could press Enter.

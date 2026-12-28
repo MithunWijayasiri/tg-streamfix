@@ -49,11 +49,11 @@ def retime(source: Video, target: Path, report: Report) -> None:
     audio_frame = 1024 / (int(audio["sample_rate"]) * Fraction(audio["time_base"]))
 
     # A start between two ticks of the new timescale would make the copy's frame lengths round unevenly.
-    ticks = (1 / (timescale * Fraction(video["time_base"]))).numerator
+    tick = 1 / (timescale * Fraction(video["time_base"]))
 
     step = target.with_name("step.mp4")
     args = ["-v", "warning", "-i", str(source.path), *MAPS, "-c", "copy"]
-    args += ["-bsf:v", snap(video_frame, ticks), "-bsf:a", snap(audio_frame, 1)]
+    args += ["-bsf:v", snap(video_frame, tick), "-bsf:a", snap(audio_frame, Fraction(1))]
     args += ["-video_track_timescale", str(timescale)]
     # With FFmpeg's default movie timescale, MP4Box regroups only part of the file.
     run("Retiming", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report, length(source))
@@ -61,11 +61,6 @@ def retime(source: Video, target: Path, report: Report) -> None:
 
 
 def reencode_gpu(source: Video, target: Path, report: Report) -> None:
-    test = ["-v", "error", "-f", "lavfi", "-i", "color=size=256x256:duration=0.1"]
-    try:
-        run("Checking the GPU", "ffmpeg", [*test, "-c:v", "hevc_nvenc", "-f", "null", "-"], report)
-    except StreamfixError:
-        raise StreamfixError(GPU_MISSING) from None
     encoder = ["hevc_nvenc", "-preset", "p5", "-rc", "vbr", "-spatial-aq", "1"]
     reencode(source, target, report, ["-hwaccel", "cuda"], encoder)
 
@@ -78,15 +73,17 @@ def reencode_cpu(source: Video, target: Path, report: Report) -> None:
 def reencode(source: Video, target: Path, report: Report, decoder: list[str], encoder: list[str]) -> None:
     """Encode the first video track again at 30 fps and about the same bitrate. Other tracks are copied."""
     videos = [s for s in source.streams if s["codec_type"] == "video"]
-    video = next((s for s in videos if not s["disposition"]["attached_pic"]), None)  # not cover art
-    if video is None:
-        raise StreamfixError("There is no video track to re-encode.")
+    video = main_video(source)
     rate = Fraction(video["r_frame_rate"])
+    average = video["avg_frame_rate"]  # 0/0 when unknown
     # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
-    if rate <= 30 and Fraction(video["avg_frame_rate"]) < 31:
+    if rate <= 30 and (average == "0/0" or Fraction(average) < 31):
         raise StreamfixError("The video is already 30 fps or lower.")
     bitrate = video_bitrate(source, video)
+    find("ffmpeg")  # or the GPU check would blame the GPU
     find("MP4Box")  # fail now, not after a long encode
+    if "hevc_nvenc" in encoder:
+        check_gpu(report)
     fps = "30000/1001" if rate.denominator == 1001 else "30"
 
     nth = f"v:{videos.index(video)}"  # cover art can come before the video
@@ -105,25 +102,43 @@ def length(video: Video) -> float:
     return max((float(s.get("duration", 0)) for s in video.streams), default=0)
 
 
+def main_video(source: Video) -> dict:
+    """The first video track that is not cover art or a chapter thumbnail."""
+    for stream in source.streams:
+        if stream["codec_type"] == "video" and not stream["disposition"]["attached_pic"]:
+            return stream
+    raise StreamfixError("There is no video track to re-encode.")
+
+
+def check_gpu(report: Report) -> None:
+    test = ["-v", "error", "-f", "lavfi", "-i", "color=size=256x256:duration=0.1"]
+    try:
+        run("Checking the GPU", "ffmpeg", [*test, "-c:v", "hevc_nvenc", "-f", "null", "-"], report)
+    except StreamfixError:
+        raise StreamfixError(GPU_MISSING) from None
+
+
 def video_bitrate(source: Video, video: dict) -> int:
-    """FFmpeg reports none when the header gives the video no length, so it is what the audio leaves of the file."""
+    """FFmpeg reports none when the header gives the video no length, so it is what other tracks leave of the file."""
     if "bit_rate" in video:
         return int(video["bit_rate"])
-    audios = [s for s in source.streams if s["codec_type"] == "audio"]
+    # Cover art has id 0x0 and never a bitrate.
+    others = [s for s in source.streams if s["codec_type"] in ("video", "audio") and s.get("id") != "0x0"]
+    others.remove(video)
     seconds = float(video.get("duration", 0))
-    if seconds and all("bit_rate" in s for s in audios):
-        bitrate = int(source.path.stat().st_size * 8 / seconds) - sum(int(s["bit_rate"]) for s in audios)
+    if seconds and all("bit_rate" in s for s in others):
+        bitrate = int(source.path.stat().st_size * 8 / seconds) - sum(int(s["bit_rate"]) for s in others)
         if bitrate > 0:
             return bitrate
     raise StreamfixError("Cannot re-encode: the bitrate of the video is unknown.")
 
 
-def snap(frame: Fraction, ticks: int) -> str:
+def snap(frame: Fraction, tick: Fraction) -> str:
     """FFmpeg filter that moves each packet to the nearest multiple of `frame`, given in the track's ticks.
 
-    The multiples count from the first decoding time, rounded to a multiple of `ticks`. Two packets never share a decoding slot. Gaps stay, so audio and video can't drift apart.
+    The multiples count from the first decoding time, rounded to a multiple of `tick`. Two packets never share a decoding slot. Gaps stay, so audio and video can't drift apart.
     """
-    start = f"round(STARTDTS/{ticks})*{ticks}"
+    start = f"round(STARTDTS/({tick}))*({tick})"
     slot = f"round((DTS-{start})/({frame}))"
     slot = rf"if(N\,max({slot}\,round((PREV_OUTDTS-{start})/({frame}))+1)\,0)"
     # Rounding PTS-DTS keeps frames in step through jittery timestamps. Near half a frame it can put two frames
@@ -156,11 +171,19 @@ def verify_seek_points(source: Video, copy: Video) -> None:
         raise StreamfixError(f"The fixed copy was rejected: it has {kept} of {wanted} seek points.")
 
 
-def verify_seek_gap(copy: Video) -> None:
-    """A re-encoded copy has its own seek points, so their number can't be compared with the original."""
-    gap = next(t.largest_seek_gap for t in copy.tracks if t.kind == "vide")
-    if gap > SEEK_GAP:
-        raise StreamfixError(f"The fixed copy was rejected: its seek points are up to {gap} frames apart.")
+def verify_seek_gap(source: Video, copy: Video) -> None:
+    """The re-encoded track has its own seek points, so their number can't be compared with the original."""
+    # ffprobe also lists cover art as a video stream, but with id 0x0, as it has no track.
+    videos = [s for s in source.streams if s["codec_type"] == "video" and s["id"] != "0x0"]
+    reencoded = videos.index(main_video(source))
+    before, after = ([t for t in v.tracks if t.kind == "vide"] for v in (source, copy))
+    for i, (old, new) in enumerate(zip(before, after, strict=True)):
+        if i == reencoded and new.largest_seek_gap > SEEK_GAP:
+            gap = new.largest_seek_gap
+            raise StreamfixError(f"The fixed copy was rejected: its seek points are up to {gap} frames apart.")
+        if i != reencoded and new.seek_points < old.seek_points:
+            kept = f"{new.seek_points} of {old.seek_points}"
+            raise StreamfixError(f"The fixed copy was rejected: a copied video track has {kept} seek points.")
 
 
 def verify_timing(source: Video, copy: Video, report: Report) -> None:

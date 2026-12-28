@@ -37,9 +37,9 @@ def read(tmp_path, *tables, mdhd=TIMESCALE, edits=b"", outer=box):
 def test_reads_tables(tmp_path):
     timing = table(b"stts", ">II", (2, 10), (3, 20))
     seek_points = table(b"stss", ">I", (1,), (3,))
-    chunks = [table(b"stco", ">I", (0,), (9,)), table(b"stsc", ">III", (1, 3, 1), (2, 2, 1))]
+    chunks = [table(b"stco", ">I", (0,), (9,)), table(b"stsc", ">III", (1, 5, 1))]
     [track] = read(tmp_path, timing, seek_points, *chunks)
-    assert (track.kind, track.timescale, track.chunks, track.chunk_groups) == ("vide", 1000, 2, 2)
+    assert (track.kind, track.timescale, track.chunks, track.chunk_groups) == ("vide", 1000, 2, 1)
     assert (track.seek_points, track.largest_seek_gap) == (2, 3)
     assert track.sample_times() == [0, 0.01, 0.02, 0.04, 0.06]
     summary = track.summary()
@@ -99,6 +99,11 @@ def test_reads_boxes_with_64_bit_size(tmp_path):
 def test_rejects_cut_off_tables(tmp_path, stbl):
     with pytest.raises(StreamfixError, match="bad header"):
         read(tmp_path, stbl)
+
+
+def test_rejects_timescale_of_zero(tmp_path):
+    with pytest.raises(StreamfixError, match="bad header"):
+        read(tmp_path, table(b"stts", ">II", (2, 10)), mdhd=bytes(16))
 
 
 def test_rejects_missing_boxes(tmp_path):

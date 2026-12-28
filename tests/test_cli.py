@@ -74,6 +74,12 @@ def test_own_window(monkeypatch, frozen, terminal, window, processes, waits):
     assert cli.own_window() is waits
 
 
+def test_closed_stdin_is_not_own_window(monkeypatch):
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.stdin", None)
+    assert cli.own_window() is False
+
+
 @pytest.mark.parametrize(
     ("text", "paths"),
     [
@@ -250,6 +256,22 @@ def test_json(monkeypatch, tmp_path, capsys):
     assert not result["header"]["at_start"]
     assert result["copy"]["header"]["at_start"]
     assert "private title" not in captured.out
+
+
+@needs_ffmpeg
+def test_json_keeps_why_fix_2_failed(monkeypatch, tmp_path, capsys):
+    def fail(*unused):
+        raise StreamfixError("Regrouping failed.")
+
+    path = make_video(tmp_path)
+    monkeypatch.setattr(cli, "find", lambda tool: tool)
+    monkeypatch.setattr(cli, "regroup", fail)
+    steps = [("Fix 2", "regroup", fail), ("Fix 3", "stand-in", fixes.faststart)]
+    monkeypatch.setitem(FIXES, Action.FASTSTART, steps)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["fix"] == "Fix 3"
+    assert "Regrouping failed." in result["notes"]
 
 
 def test_json_failure(monkeypatch, tmp_path, capsys, reports):
@@ -545,17 +567,20 @@ def test_retime_across_half_frame_gaps(tmp_path, encoder):
 
 @needs_ffmpeg
 @needs_mp4box
-def test_retime_with_a_start_between_ticks_of_the_copy(tmp_path):
+@pytest.mark.parametrize("rate", ["60000/1001", "49/2"])
+def test_retime_with_a_start_between_ticks_of_the_copy(tmp_path, rate):
     path = tmp_path / "sample_a.mp4"
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=64x64:rate=60000/1001:duration=5"]
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"testsrc=size=64x64:rate={rate}:duration=5"]
         + ["-f", "lavfi", "-i", "sine=duration=5", "-c:v", "libx264", "-preset", "veryfast", "-bf", "1"]
         + ["-video_track_timescale", "90000", "-c:a", "aac", str(path)],
         check=True,
     )
     target = tmp_path / "out.mp4"
     fixes.retime(read_video(path, Report(path)), target, Report(path))
-    assert len(read_track(target, "vide").timing) <= 2  # the last frame may differ
+    copy = read_track(target, "vide")
+    assert len(copy.timing) <= 2  # the last frame may differ
+    assert copy.sample_times() == pytest.approx(read_track(path, "vide").sample_times(), abs=0.001)
 
 
 @needs_ffmpeg
@@ -593,11 +618,13 @@ def test_30fps_on_cpu(monkeypatch, tmp_path, capsys):
 
 
 @needs_ffmpeg
+@needs_mp4box
 def test_30fps_without_gpu(monkeypatch, tmp_path, capsys):
     def fail(step, *args):
+        assert step == "Checking the GPU"
         raise StreamfixError(f"{step} failed.")
 
-    path = make_video(tmp_path)
+    path = make_video(tmp_path, "-r", "60")
     monkeypatch.setattr(fixes, "run", fail)
     assert run(monkeypatch, path, "--30fps") == 1
     assert "GPU encoding not available" in capsys.readouterr().err
