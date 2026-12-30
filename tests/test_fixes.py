@@ -53,6 +53,15 @@ def test_rejects_bad_recovered_copy(tmp_path, copy, message):
         fixes.verify_recovery(source, video(tmp_path, **copy))
 
 
+def test_rejects_recovered_copy_that_lost_implicit_seek_points(tmp_path):
+    # Without a table every sample is a seek point.
+    cut = track(seek_points=100)._replace(missing_from=0.6)
+    source = video(tmp_path, tracks=[cut, track("soun")])
+    copy = video(tmp_path, tracks=[track(timing=((60, 10),), seek_points=1), track("soun", timing=((60, 10),))])
+    with pytest.raises(StreamfixError, match="seek points"):
+        fixes.verify_recovery(source, copy)
+
+
 def test_rejects_cut_off_copy(monkeypatch, tmp_path):
     copy = [track()._replace(missing_from=0.6), track("soun")]
     with pytest.raises(StreamfixError, match="data is cut off"):

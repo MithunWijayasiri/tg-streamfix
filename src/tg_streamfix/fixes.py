@@ -211,7 +211,9 @@ def verify_recovery(source: Video, copy: Video) -> None:
             samples = sum(count for count, _ in new.timing)
             if not old.samples_before(source.cut_at - MAX_DURATION_CHANGE) <= samples <= old.samples_before(source.cut_at):
                 raise StreamfixError("The fixed copy was rejected: it does not end where the original's data does.")
-            if old.keys and new.seek_points < bisect_right(old.keys, samples):
+            # No keys and seek points anyway: no table, so every sample is one.
+            wanted = bisect_right(old.keys, samples) if old.keys else min(old.seek_points, samples)
+            if new.seek_points < wanted:
                 raise StreamfixError("The fixed copy was rejected: seek points are missing.")
 
 
