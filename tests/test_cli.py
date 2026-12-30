@@ -331,6 +331,69 @@ def test_fix_2(monkeypatch, tmp_path, capsys):
     assert path.read_bytes() == original
 
 
+def cut_off(path, keep=0.6):
+    data = path.read_bytes()
+    path.write_bytes(data[: int(len(data) * keep)])
+    return data[: int(len(data) * keep)]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("delay", ["0", "2"], ids=["from-zero", "starting-late"])
+def test_recovers_a_cut_off_file(monkeypatch, tmp_path, capsys, delay):
+    path = make_video(tmp_path, "-output_ts_offset", delay, "-movflags", "+faststart")
+    original = cut_off(path)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["cause"], result["fix"], result["error"]) == ("incomplete_file", "Recover", None)
+    assert 1 < result["seconds_missing"] < 4
+    fixed = tmp_path / f"{path.stem}_streamfix.mp4"
+    assert result["output"] == str(fixed)
+    assert sorted(tmp_path.iterdir()) == sorted([path, fixed])
+    assert path.read_bytes() == original
+    copy = read_video(fixed, Report(path))
+    assert (copy.cut_at, copy.header.at_start) == (None, True)
+    assert any("incomplete" in note for note in result["notes"])
+
+
+@needs_ffmpeg
+@needs_mp4box
+def test_recovered_file_gets_the_other_fixes(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path, "-movflags", "+faststart")
+    cut_off(path)
+    # Small enough for the recovered copy's header, but not for its regrouped one.
+    assert run(monkeypatch, path) == 0
+    recovered = tmp_path / f"{path.stem}_streamfix.mp4"
+    limit = header_size(recovered)
+    recovered.unlink()
+    capsys.readouterr()
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", limit)
+    assert run(monkeypatch, path) == 0
+    out = capsys.readouterr().out
+    assert "Recover    keep the complete part... 0.0 MB, OK\nFix 2      regroup... 0.0 MB, OK" in out
+    assert f"Saved      {recovered.name}" in out
+    assert header_size(recovered) < limit
+
+
+@needs_ffmpeg
+def test_check_reports_a_cut_off_file(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path, "-movflags", "+faststart")
+    cut_off(path)
+    assert run(monkeypatch, path, "--check") == 0
+    out = capsys.readouterr().out
+    assert "incomplete file: data ends at 0:0" in out
+    assert "Result     The file is incomplete." in out
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@needs_ffmpeg
+def test_cannot_recover_without_a_header(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)  # header at the end, so it is what is lost
+    cut_off(path)
+    assert run(monkeypatch, path) == 1
+    assert "incomplete" in capsys.readouterr().err
+    assert list(tmp_path.glob("*.mp4")) == [path]
+
+
 def make_uneven_video(folder):
     """HEVC and AAC where every second frame is 1 ms late, with open GOP seek points."""
     even, path = folder / "even.mp4", folder / NAME

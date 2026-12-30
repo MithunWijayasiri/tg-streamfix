@@ -12,7 +12,10 @@ class Box(NamedTuple):
 
 
 def read_boxes(path: Path) -> list[Box]:
-    """Read the top-level boxes of an MP4 without loading their contents."""
+    """Read the top-level boxes of an MP4 without loading their contents.
+
+    The last box of a file that was cut off can be an `mdat` with a size that runs past the end.
+    """
     boxes = []
     with path.open("rb") as f:
         end = f.seek(0, os.SEEK_END)
@@ -27,7 +30,7 @@ def read_boxes(path: Path) -> list[Box]:
                 min_size = 16
             elif size == 0:  # box runs to the end of the file
                 size = end - offset
-            if size < min_size or offset + size > end:
+            if size < min_size or (offset + size > end and header[4:8] != b"mdat"):
                 raise StreamfixError(f"Not a valid MP4, or the file is incomplete (bad data at byte {offset}).")
             boxes.append(Box(header[4:8].decode("latin-1"), offset, size))
             offset += size

@@ -1,6 +1,6 @@
 # tg-streamfix
 
-Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed copy. FFmpeg and MP4Box do the video work. Fix 1 (faststart), Fix 2 (regroup) and Fix 3 (retime, then regroup) are built; none re-encodes. `--30fps` (`--cpu`) re-encodes first video track, only on request.
+Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed copy. FFmpeg and MP4Box do the video work. Fix 1 (faststart), Fix 2 (regroup) and Fix 3 (retime, then regroup) are built; none re-encodes. `--30fps` (`--cpu`) re-encodes first video track, only on request. An incomplete file first has its complete part copied (no joining of parts).
 
 ## Commands
 
@@ -51,6 +51,14 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
   - Largest header confirmed playing: 6.98 MiB (fixed `sample_b.mp4`).
 - Fix 1 can grow the header (FFmpeg may store audio packets one by one) → goes on to Fix 2 and 3 if too big.
 - Fix 3 takes one H.264 or HEVC video and one AAC or Opus audio track.
+
+### Incomplete file
+
+- `mdat` running past the end of the file → data ends where the first video or audio sample doesn't fit (`stsz`, `stsc`, `stco`). Header lost or fragmented → error.
+- Recover = FFmpeg copy with `-t` at that point, then the usual fixes on the copy. Automatic: the exe window takes no options.
+- `-copyts` is needed: without it `-t` counts from the first timestamp and lets a partial packet in when that is later than 0.
+- A warning says how much is missing, and keeps the window open.
+- No joining of parts: the tool fixes one video.
 
 ### Missing video length
 

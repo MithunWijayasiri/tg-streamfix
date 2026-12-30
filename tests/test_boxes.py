@@ -29,10 +29,15 @@ def test_size_zero_runs_to_end_of_file(tmp_path):
     assert read(tmp_path, data) == [Box("moov", 0, 8), Box("mdat", 8, 18)]
 
 
+def test_keeps_video_data_that_is_cut_off(tmp_path):
+    data = box(b"moov") + box(b"mdat", b"x" * 10)[:-1]
+    assert read(tmp_path, data) == [Box("moov", 0, 8), Box("mdat", 8, 18)]
+
+
 @pytest.mark.parametrize(
     "data",
     [
-        box(b"mdat", b"x" * 10)[:-1],
+        box(b"moov", b"x" * 10)[:-1],
         (4).to_bytes(4) + b"mdat",
         (1).to_bytes(4) + b"mdat" + (8).to_bytes(8),
         box(b"moov") + b"\0\0\0",

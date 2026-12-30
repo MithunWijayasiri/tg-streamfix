@@ -1,3 +1,4 @@
+import os
 import struct
 from itertools import accumulate, chain, islice, pairwise, repeat
 from pathlib import Path
@@ -19,6 +20,8 @@ class Track(NamedTuple):
     seek_points: int
     largest_seek_gap: int  # samples
     id: int = 0  # ffprobe gives the same number for the track's stream
+    keys: tuple[int, ...] = ()  # numbers of the samples that are seek points, from 1; empty without a table
+    missing_from: float | None = None  # seconds; the file is cut off before the sample decoded then
 
     def length(self) -> float:
         """Seconds, going by the timing table."""
@@ -30,6 +33,12 @@ class Track(NamedTuple):
         offsets = chain(expand(self.offsets), repeat(0))
         samples = sum(count for count, _ in self.timing)
         return [self.start + (t + offset) / self.timescale for t, offset in islice(zip(decoded, offsets), samples)]
+
+    def samples_before(self, seconds: float) -> int:
+        """Samples decoded before this time."""
+        ticks = (seconds - self.start) * self.timescale
+        samples = sum(count for count, _ in self.timing)
+        return sum(t < ticks for t in islice(accumulate(expand(self.timing), initial=0), samples))
 
     def summary(self) -> dict:
         """The numbers that explain header size and seeking. Uneven files can have many durations, so 10 are kept."""
@@ -54,17 +63,21 @@ def read_tracks(path: Path, boxes: list[Box]) -> list[Track]:
     """Read the header tables that decide how big the header is and where playback can start."""
     moov = next(b for b in boxes if b.type == "moov")
     with path.open("rb") as f:
+        end = f.seek(0, os.SEEK_END)
+        cut_off = boxes[-1].offset + boxes[-1].size > end
         f.seek(moov.offset)
         header = f.read(moov.size)
     try:
         [(_, body)] = children(header)
         movie_timescale = read_after_dates(dict(children(body))[b"mvhd"])
-        return [read_track(trak, movie_timescale) for kind, trak in children(body) if kind == b"trak"]
+        traks = (trak for kind, trak in children(body) if kind == b"trak")
+        return [read_track(trak, movie_timescale, end if cut_off else None) for trak in traks]
     except (KeyError, struct.error):
         raise StreamfixError("Not a valid MP4, or the file is incomplete (bad header).") from None
 
 
-def read_track(trak: bytes, movie_timescale: int) -> Track:
+def read_track(trak: bytes, movie_timescale: int, end: int | None) -> Track:
+    """`end` is the size of a file that was cut off."""
     boxes = dict(children(trak))
     mdia = dict(children(boxes[b"mdia"]))
     stbl = dict(children(dict(children(mdia[b"minf"]))[b"stbl"]))
@@ -78,6 +91,7 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
     chunks = table(stbl, b"stco", ">I") or table(stbl, b"co64", ">Q")
     chunk_groups = len(table(stbl, b"stsc", ">III"))
     samples = sum(count for count, _ in timing)
+    keys: list[int] = []
     if b"stss" in stbl:
         keys = [n for (n,) in table(stbl, b"stss", ">I")]
         seek_points = len(keys)
@@ -87,9 +101,33 @@ def read_track(trak: bytes, movie_timescale: int) -> Track:
     start, has_cuts = read_edits(dict(children(boxes.get(b"edts", b""))), timescale, movie_timescale)
     kind = mdia[b"hdlr"][8:12].decode("latin-1")
     number = read_after_dates(boxes[b"tkhd"])
-    return Track(
+    track = Track(
         kind, timescale, timing, offsets, start, has_cuts, len(chunks), chunk_groups, seek_points, largest_gap, number
-    )
+    )._replace(keys=tuple(keys))
+    # Only video and audio: a text track for chapters can sit at the very end, and would leave nothing to keep.
+    if end is None or kind not in ("vide", "soun"):
+        return track
+    present = samples_within(stbl, chunks, end)
+    if present >= samples:
+        return track
+    ticks = next(islice(accumulate(expand(timing), initial=0), present, None))
+    return track._replace(missing_from=start + ticks / timescale)
+
+
+def samples_within(stbl: dict[bytes, bytes], chunks: list[tuple], end: int) -> int:
+    """Samples from the first one that lie wholly within the first `end` bytes."""
+    uniform, count = struct.unpack_from(">II", stbl[b"stsz"], 4)
+    sizes = repeat(uniform, count) if uniform else (size for (size,) in table_at(stbl[b"stsz"], 12, count, ">I"))
+    present = 0
+    # Each row: the first chunk it holds for, from 1, and the samples per chunk.
+    for (first, per_chunk, _), (after, _, _) in pairwise([*table(stbl, b"stsc", ">III"), (len(chunks) + 1, 0, 0)]):
+        for (offset,) in chunks[first - 1 : after - 1]:
+            for size in islice(sizes, per_chunk):
+                offset += size
+                if offset > end:
+                    return present
+                present += 1
+    return present
 
 
 def fit_timing(timing: list[tuple[int, int]], samples: int) -> list[tuple[int, int]]:
@@ -146,8 +184,11 @@ def table(boxes: dict[bytes, bytes], kind: bytes, row: str) -> list[tuple]:
     if kind not in boxes:
         return []
     body = boxes[kind]
-    count = struct.unpack_from(">I", body, 4)[0]
-    end = 8 + count * struct.calcsize(row)
+    return table_at(body, 8, struct.unpack_from(">I", body, 4)[0], row)
+
+
+def table_at(body: bytes, start: int, count: int, row: str) -> list[tuple]:
+    end = start + count * struct.calcsize(row)
     if end > len(body):
         raise struct.error
-    return list(struct.iter_unpack(row, body[8:end]))
+    return list(struct.iter_unpack(row, body[start:end]))

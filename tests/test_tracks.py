@@ -57,6 +57,24 @@ def test_times_only_the_samples_that_exist(tmp_path, samples, timing):
     assert track.timing == timing
 
 
+@pytest.mark.parametrize(
+    ("missing", "missing_from"), [(0, None), (1, 0.06), (25, 0.02)], ids=["whole", "last-sample", "second-chunk"]
+)
+def test_finds_where_a_cut_off_file_runs_out(tmp_path, missing, missing_from):
+    # Two chunks of 10-byte samples, two and then three, from byte 1000 and 2000. The file ends at byte 2030.
+    timing = table(b"stts", ">II", (2, 10), (3, 20))
+    sizes = box(b"stsz", bytes(4), (10).to_bytes(4), (5).to_bytes(4))
+    chunks = [table(b"stco", ">I", (1000,), (2000,)), table(b"stsc", ">III", (1, 2, 1), (2, 3, 1))]
+    path = tmp_path / "sample_a.mp4"
+    [track] = read(tmp_path, timing, sizes, *chunks)
+    header = path.read_bytes()
+    end = 2030 - missing
+    mdat = (end - len(header) + min(missing, 1)).to_bytes(4) + b"mdat"
+    path.write_bytes((header + mdat).ljust(end, b"x"))
+    [track] = read_tracks(path, read_boxes(path))
+    assert track.missing_from == missing_from
+
+
 def test_reads_64_bit_tables(tmp_path):
     mdhd = b"\1" + bytes(19) + (90000).to_bytes(4)
     [track] = read(tmp_path, table(b"stts", ">II", (2, 10)), table(b"co64", ">Q", (0,)), mdhd=mdhd)

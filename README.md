@@ -10,6 +10,8 @@ This usually happens because the video's header is too big, or sometimes because
 
 Telegram Desktop can play a video while it downloads, but gives up if the MP4's header (its index of the video) is too big. tg-streamfix checks the header, applies the lightest fix that works and saves the result as a new file.
 
+It also fixes an MP4 whose end is missing, such as the first part of a file that was split: it keeps the complete part, as long as the header is at the start.
+
 ## Install
 
 You need Windows, [FFmpeg](https://ffmpeg.org) and [GPAC (MP4Box)](https://gpac.io). GPAC is only used when the header is too big, and for `--30fps`. To install both:
@@ -64,7 +66,7 @@ Drag videos into the window one at a time: on Windows 10 it takes only the first
 
 A folder adds every MP4 directly in it. Subfolders are skipped, and so are files whose names end like this tool's own copies, such as `sample_a_streamfix.mp4`.
 
-Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed or was cancelled, the window closes after 5 seconds. With `--check`, it also stays open if a problem was found. Press any key to keep it open.
+Videos are done one after another, and a failure does not stop the others. Ctrl+C cancels the current video. When all are done and none failed, was cancelled or was incomplete, the window closes after 5 seconds. With `--check`, it also stays open if a problem was found. Press any key to keep it open.
 
 To copy text such as an error, select it with the mouse and press Enter. While text is selected, the page stands still, but the fix goes on.
 
@@ -101,6 +103,7 @@ A progress bar shows while FFmpeg or MP4Box works, but not when the output is pi
 
 | Problem | Fix |
 | --- | --- |
+| File is incomplete | The complete part is copied first, up to where the data runs out, then the fixes below follow if needed. The missing end is lost |
 | Header at the end | Fix 1 moves it to the start. If that leaves it too big, Fix 2 and 3 follow |
 | Header gives no video length (likely cause, not yet confirmed by a playback test) | Fix 1 writes the header again, with the length |
 | Header exceeds the size limit | Fix 2 regroups the video data to reduce the header size |
@@ -121,7 +124,8 @@ The copy is saved next to the original (`sample_a_streamfix.mp4`, or `sample_a_3
 | `File not found` | Check the path |
 | `No MP4 to fix in this folder` | Check that the MP4s are directly in the folder, not in a subfolder |
 | `Unsupported file type` | Only `.mp4` files are handled |
-| `Not a valid MP4, or the file is incomplete` | The download is often cut off. Download the video again |
+| `Not a valid MP4, or the file is incomplete` | The header or nearly all the video is missing. Download the video again |
+| `The file is incomplete: the last ... is missing` | The copy ends where the data did. If the download was cut off, download the video again and fix that. Parts of a split file are not joined |
 | `No known issue found` | The header is not the problem. See Reports below |
 | `Header position may not be the cause` | Try the fixed copy. If it won't play either, the cause is something else |
 | `Check the audio sync near the end of the copy` | Play the end of the fixed copy and check that sound and picture match |

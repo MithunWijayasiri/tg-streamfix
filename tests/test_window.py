@@ -91,6 +91,14 @@ def test_when_the_window_stays_open(monkeypatch, state, hold, typed, open_):
     assert stays_open(monkeypatch, shown) is open_
 
 
+def test_stays_open_after_fixing_an_incomplete_file(monkeypatch):
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4"])
+    shown.queue[0].state = State.FIXED
+    shown.queue[0].result.update(output="sample_a_streamfix.mp4", seconds_missing=12.5)
+    assert stays_open(monkeypatch, shown)
+
+
 @pytest.mark.parametrize("state", [None, State.RUNNING, State.FIXED], ids=["empty", "running", "done"])
 def test_says_that_only_the_first_of_several_is_taken(state):
     shown = Window(lambda video, result: None)
