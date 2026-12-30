@@ -28,9 +28,9 @@ tg-streamfix samples
 - `.claude/skills/debug-video/SKILL.md`: how to find a new cause; new failure type → update detector, tests and skill
 - `assets/icon.ico`: exe icon, 16 to 256 px; up to 32 px drawn with wider gaps and without the short dash, or it blurs
 - `.github/workflows/ci.yml`: `mypy` and `pytest` on every PR and push to `main`; FFmpeg and MP4Box pinned by URL and checksum; a skipped test fails the run
-- `.github/workflows/release.yml`: on tag `v*`, checks that tag matches `version` and its commit is on `main`, runs `ci.yml`, then builds `tg-streamfix.exe` (PyInstaller version pinned there) and publishes it with SHA-256 file
+- `.github/workflows/release.yml`: started by hand on `main` with a version such as `0.2.0`, checks that it has no tag yet, runs `ci.yml`, then builds `tg-streamfix.exe` (PyInstaller version pinned there) and publishes it with SHA-256 file and tag `v` + version
 
-Release: set `version` in `pyproject.toml` to the release number (drop `.dev0`), merge, user pushes matching tag (`v` + version). Right after: PR that sets the next version with `.dev0`, such as `0.3.0.dev0`, so test builds never show a released version. Never create or push tags.
+Release: user runs the Release workflow (Actions → Release → Run workflow) and types the version. It sets `version` for that build only and tags `v` + version. `version` in `pyproject.toml` stays `0.0.0.dev0`, so test builds never show a released version. Never create or push tags, or run the Release workflow.
 
 ## Rules
 
