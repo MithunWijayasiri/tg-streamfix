@@ -35,6 +35,45 @@ def verify(monkeypatch, tmp_path, **copy):
     return result
 
 
+@pytest.mark.parametrize(
+    ("copy", "message"),
+    [
+        ({"streams": [VIDEO]}, "0 of 1 audio tracks"),
+        ({"tracks": [track(timing=((49, 10),)), track("soun", timing=((60, 10),))]}, "does not end where"),
+        ({"tracks": [track(timing=((61, 10),)), track("soun", timing=((60, 10),))]}, "does not end where"),
+        ({"tracks": [track(timing=((60, 10),), seek_points=1), track("soun", timing=((60, 10),))]}, "seek points"),
+    ],
+    ids=["track-lost", "too-short", "too-long", "seek-point-lost"],
+)
+def test_rejects_bad_recovered_copy(tmp_path, copy, message):
+    # The video's data runs out 0.6 s in, after 60 samples.
+    cut = track()._replace(missing_from=0.6, keys=(1, 30, 90))
+    source = video(tmp_path, tracks=[cut, track("soun")])
+    with pytest.raises(StreamfixError, match=message):
+        fixes.verify_recovery(source, video(tmp_path, **copy))
+
+
+def test_rejects_recovered_copy_that_lost_implicit_seek_points(tmp_path):
+    # Without a table every sample is a seek point.
+    cut = track(seek_points=100)._replace(missing_from=0.6)
+    source = video(tmp_path, tracks=[cut, track("soun")])
+    copy = video(tmp_path, tracks=[track(timing=((60, 10),), seek_points=1), track("soun", timing=((60, 10),))])
+    with pytest.raises(StreamfixError, match="seek points"):
+        fixes.verify_recovery(source, copy)
+
+
+def test_rejects_cut_off_copy(monkeypatch, tmp_path):
+    copy = [track()._replace(missing_from=0.6), track("soun")]
+    with pytest.raises(StreamfixError, match="data is cut off"):
+        verify(monkeypatch, tmp_path, tracks=copy)
+    with pytest.raises(StreamfixError, match="data is cut off"):
+        fixes.verify_recovery(video(tmp_path, tracks=copy), video(tmp_path, tracks=copy))
+
+
+def test_length_includes_audio_that_outlasts_the_video(tmp_path):
+    assert video(tmp_path, tracks=[track(), track("soun", timing=((200, 10),))]).length == 2
+
+
 def test_accepts_reordered_tracks_and_small_duration_change(monkeypatch, tmp_path):
     copy = verify(monkeypatch, tmp_path, streams=[AUDIO, VIDEO | {"duration": "60.05"}])
     assert copy.header.at_start

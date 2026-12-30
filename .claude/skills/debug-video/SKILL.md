@@ -23,7 +23,8 @@ Command missing → `pip install -e .` in the repo. `notes` in the result → pa
 
 | Value | Tells |
 | --- | --- |
-| `error` says the file is incomplete | Often a cut-off download. ffprobe can still show normal streams and duration. Ask user to download again before anything else |
+| `error` says the file is incomplete | Header or nearly all data missing. Ask user to download again before anything else |
+| `cause` `incomplete_file`, `seconds_missing` | Data ends early: cut-off download or first part of a byte split. ffprobe still shows the full duration. Tool keeps the complete part; ask user whether a complete download exists |
 | `header.size` | Over 10 MiB files: Telegram Desktop gives up after reading 64 different 128 KB parts (8 MiB) before playback. Header position does not matter for this rule |
 | `timing_entries` close to `samples` | Timing takes up the header. Look at `durations`: two neighbours (1501, 1502) → only rounding, a fitting timescale fixes it. Wider spread → really uneven |
 | `chunks`, `chunk_groups` close to `samples` | Poor grouping; regroup helps |

@@ -20,11 +20,13 @@ from .fixes import (
     expand,
     faststart,
     free_output_path,
+    recover,
     reencode_cpu,
     reencode_gpu,
     regroup,
     retime,
     verify,
+    verify_recovery,
     verify_seek_gap,
     verify_seek_points,
     verify_timing,
@@ -57,6 +59,12 @@ def line(label: str, text: str, color: int | None = None, file=None, end: str = 
 
 def mb(size: int) -> str:
     return f"{size / 1024 / 1024:.1f} MB"
+
+
+def clock(seconds: float) -> str:
+    minutes, seconds = divmod(round(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02}:{seconds:02}" if hours else f"{minutes}:{seconds:02}"
 
 
 def save_report(report: Report, result: dict, file=None) -> None:
@@ -96,13 +104,27 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
 
     if video.no_length:
         line("", "the header gives no video length")
+    cut_at = video.cut_at
+    if cut_at is not None:
+        line("", f"incomplete file: data ends at {clock(cut_at)} of {clock(video.length)}", YELLOW)
+        result["seconds_missing"] = round(video.length - cut_at, 3)
 
     action = decide(header, video.no_length)
     # A header too big still wins.
     result["cause"] = "no_video_length" if video.no_length and action is Action.FASTSTART else CAUSES.get(action)
+    if cut_at is not None:
+        result["cause"] = "incomplete_file"
+    reencode = None
     if args.fps30:
-        apply = reencode_cpu if args.cpu else reencode_gpu
-        fix(video, [("30 fps", "re-encode, this can take long", apply)], report, result)
+        reencode = [("30 fps", "re-encode, this can take long", reencode_cpu if args.cpu else reencode_gpu)]
+
+    if cut_at is not None and args.check:
+        print()
+        line("Result", "The file is incomplete. Run again without --check to keep the complete part.", YELLOW)
+    elif cut_at is not None:
+        fix_incomplete(video, reencode, report, result)
+    elif reencode:
+        fix(video, video, reencode, report, result)
     elif action is Action.NONE:
         print()
         line("Result", "No known issue found. If it still won't play, run the debug skill on the report.", GREEN)
@@ -113,7 +135,7 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
         problem = "is too big" if header.too_big else "gives no video length" if video.no_length else "is at the end"
         line("Result", f"The header {problem}. Run again without --check to fix it.", YELLOW)
     else:
-        fix(video, FIXES[action], report, result)
+        fix(video, video, FIXES[action], report, result)
 
 
 @contextmanager
@@ -140,7 +162,48 @@ def temporary_folder(parent: Path, result: dict):
             signal.signal(signal.SIGINT, handler)
 
 
-def fix(video: Video, steps: list, report: Report, result: dict) -> None:
+def fix_incomplete(video: Video, reencode: list | None, report: Report, result: dict) -> None:
+    """Keep the complete part of a cut-off video, then fix that as needed."""
+    assert video.cut_at is not None
+    # A track can start late, so the time before the first one is not data that was kept.
+    first = max(0, min(t.start for t in video.tracks if t.kind in ("vide", "soun")))
+    if video.cut_at - first < 1:
+        raise StreamfixError("Not a valid MP4, or the file is incomplete (almost no video data).")
+    line("Recover", "keep the complete part... ", end="")
+    if tools.screen:
+        tools.screen.step("Recover: complete part")
+    with temporary_folder(video.path.parent, result) as folder:
+        target = folder / "cut.mp4"
+        try:
+            recover(video, target, report)
+            with status() as show:
+                show("checking the copy...")
+                cut = read_video(target, report)
+                verify_recovery(video, cut)
+        except (StreamfixError, OSError):
+            print("failed\n")
+            raise
+        print(f"{mb(cut.header.size)}, OK")
+        action = decide(cut.header, cut.no_length)
+        if reencode or action is not Action.NONE:
+            fix(video, cut, reencode or FIXES[action], report, result)
+        else:
+            print()
+            saved = target.rename(free_output_path(video.path, "_streamfix"))
+            finish("Recover", saved, video, cut, result)
+    missing = clock(video.length - video.cut_at)
+    note(result, "Note", f"The file is incomplete: the last {missing} is missing. A download may be cut off: try again.")
+
+
+def finish(label: str, saved: Path, original: Video, copy: Video, result: dict) -> None:
+    result.update(fix=label, output=str(saved), copy=copy.summary())
+    line("Saved", saved.name, GREEN)
+    if dropped := count_other_tracks(original.streams) - count_other_tracks(copy.streams):
+        note(result, "Note", f"Data tracks left out, such as timecode: {dropped}")
+
+
+def fix(original: Video, video: Video, steps: list, report: Report, result: dict) -> None:
+    """Apply `steps` to `video` until one works. The copy is named after `original`."""
     for label, description, apply in steps:
         reencoded = apply in (reencode_gpu, reencode_cpu)
         if apply in (regroup, retime):
@@ -163,7 +226,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
                     if apply is retime:
                         verify_timing(video, copy, report)
                 if not copy.header.too_big:
-                    saved = target.rename(free_output_path(video.path, "_30fps" if reencoded else "_streamfix"))
+                    saved = target.rename(free_output_path(original.path, "_30fps" if reencoded else "_streamfix"))
         except (StreamfixError, OSError) as error:
             # MP4Box can't read a header that times too few samples. FFmpeg can, so Fix 3 still gets its turn.
             if apply is regroup and isinstance(error, StreamfixError):
@@ -183,10 +246,7 @@ def fix(video: Video, steps: list, report: Report, result: dict) -> None:
             raise StreamfixError("The header is still too big at 30 fps.")
         raise StreamfixError("Could not fix without re-encoding. You can try --30fps.")
 
-    result.update(fix=label, output=str(saved), copy=copy.summary())
-    line("Saved", saved.name, GREEN)
-    if dropped := count_other_tracks(video.streams) - count_other_tracks(copy.streams):
-        note(result, "Note", f"Data tracks left out, such as timecode: {dropped}")
+    finish(label, saved, original, copy, result)
     if apply is faststart and not video.no_length:
         note(result, "Note", "Header position may not be the cause. If the copy won't play either, it is something else.")
     if apply is retime:
@@ -303,7 +363,7 @@ def run(argv: list[str]) -> int:
 
 
 def empty_result() -> dict:
-    keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error")
+    keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error", "seconds_missing")
     return dict.fromkeys(keys) | {"notes": []}
 
 

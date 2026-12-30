@@ -40,6 +40,16 @@ class Video(NamedTuple):
     tracks: list[Track]
     no_length: bool = False  # the header gives a video track no length
 
+    @property
+    def cut_at(self) -> float | None:
+        """Seconds where the data of a file that was cut off runs out."""
+        return min((t.missing_from for t in self.tracks if t.missing_from is not None), default=None)
+
+    @property
+    def length(self) -> float:
+        """Seconds of video and audio that the header describes."""
+        return max((t.start + t.length() for t in self.tracks if t.kind in ("vide", "soun")), default=0)
+
     def summary(self) -> dict:
         header = {**self.header._asdict(), "limit": HEADER_LIMIT, "too_big": self.header.too_big}
         return {"header": header, "streams": self.streams, "tracks": [t.summary() for t in self.tracks]}
@@ -53,7 +63,12 @@ def read_video(path: Path, report: Report) -> Video:
     tracks = read_tracks(path, boxes)
     report.add("\n".join(json.dumps(t.summary()) for t in tracks))
     no_length = fill_durations(streams, tracks)
-    return Video(path, header, streams, tracks, no_length)
+    video = Video(path, header, streams, tracks, no_length)
+    # Cut off, and the header can't say where: nothing to recover from, as with fragments.
+    end = path.stat().st_size
+    if boxes[-1].offset + boxes[-1].size > end and (video.cut_at is None or any(b.type == "moof" for b in boxes)):
+        raise StreamfixError(f"Not a valid MP4, or the file is incomplete (bad data at byte {boxes[-1].offset}).")
+    return video
 
 
 def fill_durations(streams: list[dict], tracks: list[Track]) -> bool:
