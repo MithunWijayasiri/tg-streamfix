@@ -181,6 +181,8 @@ def snap(frame: Fraction, tick: Fraction) -> str:
 def verify(source: Video, target: Path, report: Report) -> Video:
     """Check a fixed copy against the original. The caller judges the header size."""
     copy = read_video(target, report)
+    if copy.cut_at is not None:
+        raise StreamfixError("The fixed copy was rejected: its data is cut off.")
     if not copy.header.at_start:
         raise StreamfixError("The fixed copy was rejected: its header is not at the start.")
     if copy.no_length:
@@ -197,6 +199,8 @@ def verify(source: Video, target: Path, report: Report) -> Video:
 def verify_recovery(source: Video, copy: Video) -> None:
     """Check that a recovered copy holds everything up to where the data ran out, and nothing after."""
     assert source.cut_at is not None
+    if copy.cut_at is not None:
+        raise StreamfixError("The fixed copy was rejected: its data is cut off.")
     for kind in TRACK_TYPES:
         before, after = durations(source.streams, kind), durations(copy.streams, kind)
         if len(before) != len(after):

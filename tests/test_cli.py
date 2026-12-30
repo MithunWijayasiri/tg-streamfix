@@ -11,12 +11,12 @@ import pytest
 from tg_streamfix.boxes import read_boxes
 from tg_streamfix import cli, fixes, window
 from tg_streamfix.cli import FIXES, main
-from tg_streamfix.detect import Action, find_header, read_video
+from tg_streamfix.detect import Action, Header, Video, find_header, read_video
 from tg_streamfix.errors import StreamfixError
 from tg_streamfix.fixes import interleave
 from tg_streamfix.report import Report
 from tg_streamfix.tools import GPAC_FOLDER, MISSING
-from tg_streamfix.tracks import read_tracks
+from tg_streamfix.tracks import Track, read_tracks
 
 
 def run(monkeypatch, path, *options) -> int:
@@ -383,6 +383,13 @@ def test_check_reports_a_cut_off_file(monkeypatch, tmp_path, capsys):
     assert "incomplete file: data ends at 0:0" in out
     assert "Result     The file is incomplete." in out
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_time_before_a_late_start_is_not_recovered_data(tmp_path):
+    late = Track("vide", 1000, [(100, 10)], [], 2, False, 1, 1, 100, 1, missing_from=2.05)
+    video = Video(tmp_path / "sample_a.mp4", Header(8, True), [], [late])
+    with pytest.raises(StreamfixError, match="almost no video data"):
+        cli.fix_incomplete(video, None, Report(video.path), {})
 
 
 @needs_ffmpeg

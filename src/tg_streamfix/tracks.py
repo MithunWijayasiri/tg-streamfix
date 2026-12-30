@@ -36,7 +36,8 @@ class Track(NamedTuple):
 
     def samples_before(self, seconds: float) -> int:
         """Samples decoded before this time."""
-        ticks = (seconds - self.start) * self.timescale
+        # Rounded: seconds made from a tick count can come back a fraction over it, and take one sample more.
+        ticks = round((seconds - self.start) * self.timescale, 3)
         samples = sum(count for count, _ in self.timing)
         return sum(t < ticks for t in islice(accumulate(expand(self.timing), initial=0), samples))
 

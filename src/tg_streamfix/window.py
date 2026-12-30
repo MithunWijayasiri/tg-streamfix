@@ -208,7 +208,7 @@ class Window(tools.Screen):
         """Wait for a video. False if the window should close instead."""
         close_at = None
         # An incomplete file is fixed, but its warning must be seen.
-        if self.queue and all(e.state in GOOD and not e.result.get("seconds_missing") for e in self.queue):
+        if self.queue and all(e.state in GOOD and e.result.get("seconds_missing") is None for e in self.queue):
             close_at = time.monotonic() + CLOSE_AFTER
         try:
             while not any(entry.state is State.WAITING for entry in self.queue):

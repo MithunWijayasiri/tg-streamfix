@@ -47,8 +47,8 @@ class Video(NamedTuple):
 
     @property
     def length(self) -> float:
-        """Seconds of video that the header describes."""
-        return max((t.start + t.length() for t in self.tracks if t.kind == "vide"), default=0)
+        """Seconds of video and audio that the header describes."""
+        return max((t.start + t.length() for t in self.tracks if t.kind in ("vide", "soun")), default=0)
 
     def summary(self) -> dict:
         header = {**self.header._asdict(), "limit": HEADER_LIMIT, "too_big": self.header.too_big}

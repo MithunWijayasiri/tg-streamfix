@@ -53,6 +53,18 @@ def test_rejects_bad_recovered_copy(tmp_path, copy, message):
         fixes.verify_recovery(source, video(tmp_path, **copy))
 
 
+def test_rejects_cut_off_copy(monkeypatch, tmp_path):
+    copy = [track()._replace(missing_from=0.6), track("soun")]
+    with pytest.raises(StreamfixError, match="data is cut off"):
+        verify(monkeypatch, tmp_path, tracks=copy)
+    with pytest.raises(StreamfixError, match="data is cut off"):
+        fixes.verify_recovery(video(tmp_path, tracks=copy), video(tmp_path, tracks=copy))
+
+
+def test_length_includes_audio_that_outlasts_the_video(tmp_path):
+    assert video(tmp_path, tracks=[track(), track("soun", timing=((200, 10),))]).length == 2
+
+
 def test_accepts_reordered_tracks_and_small_duration_change(monkeypatch, tmp_path):
     copy = verify(monkeypatch, tmp_path, streams=[AUDIO, VIDEO | {"duration": "60.05"}])
     assert copy.header.at_start

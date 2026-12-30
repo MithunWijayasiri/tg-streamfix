@@ -91,11 +91,12 @@ def test_when_the_window_stays_open(monkeypatch, state, hold, typed, open_):
     assert stays_open(monkeypatch, shown) is open_
 
 
-def test_stays_open_after_fixing_an_incomplete_file(monkeypatch):
+@pytest.mark.parametrize("missing", [12.5, 0.0])
+def test_stays_open_after_fixing_an_incomplete_file(monkeypatch, missing):
     shown = Window(lambda video, result: None)
     shown.add(["sample_a.mp4"])
     shown.queue[0].state = State.FIXED
-    shown.queue[0].result.update(output="sample_a_streamfix.mp4", seconds_missing=12.5)
+    shown.queue[0].result.update(output="sample_a_streamfix.mp4", seconds_missing=missing)
     assert stays_open(monkeypatch, shown)
 
 

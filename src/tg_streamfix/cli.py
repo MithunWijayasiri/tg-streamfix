@@ -165,7 +165,9 @@ def temporary_folder(parent: Path, result: dict):
 def fix_incomplete(video: Video, reencode: list | None, report: Report, result: dict) -> None:
     """Keep the complete part of a cut-off video, then fix that as needed."""
     assert video.cut_at is not None
-    if video.cut_at < 1:
+    # A track can start late, so the time before the first one is not data that was kept.
+    first = max(0, min(t.start for t in video.tracks if t.kind in ("vide", "soun")))
+    if video.cut_at - first < 1:
         raise StreamfixError("Not a valid MP4, or the file is incomplete (almost no video data).")
     line("Recover", "keep the complete part... ", end="")
     if tools.screen:
