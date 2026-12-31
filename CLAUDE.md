@@ -72,6 +72,7 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - Parts leave out cover art and chapters. One part fails → remove the saved ones, or they pass for the whole video.
 - `--30fps`: whole video checked before the split. A part already at 30 fps or lower gets the usual fixes, as the frame rate can change along the video.
 - Re-encoding aims at a bitrate, so size is not capped → each part is checked against `FREE_LIMIT` again after its fix.
+- `-segment_times` count from the start of the video track, not of the file (FFmpeg 6.1 to 9.1 checked; 5.1 counted from the file's start) → `split_times` subtracts the first video seek point.
 - Segment muxer drops packets an edit list hides over 1 s before the start → `verify_split` allows that, before time 0 only.
 - Open GOP: 2-3 frames at a part's start can't be decoded. Accepted: lossless.
 

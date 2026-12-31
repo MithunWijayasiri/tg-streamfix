@@ -1034,6 +1034,18 @@ def test_30fps_refuses_a_slow_video_before_splitting_it(monkeypatch, tmp_path, c
 
 
 @needs_ffmpeg
+def test_splits_a_video_that_starts_after_its_audio(monkeypatch, tmp_path, capsys):
+    source = make_video(tmp_path, "-q:v", "1")  # mostly video, so that the middle of the file has seek points
+    path = tmp_path / "late.mp4"
+    inputs = ["-itsoffset", "3", "-i", str(source), "-i", str(source)]
+    args = ["ffmpeg", "-v", "error", *inputs, "-map", "0:v", "-map", "1:a:0", "-c", "copy", str(path)]
+    subprocess.run(args, check=True)
+    limits(monkeypatch, path)
+    assert run(monkeypatch, path, "--json") == 0
+    assert len(json.loads(capsys.readouterr().out)["parts"]) == 2
+
+
+@needs_ffmpeg
 @needs_mp4box
 def test_splits_a_video_with_chapter_thumbnails(monkeypatch, tmp_path, capsys):
     source = make_video(tmp_path)

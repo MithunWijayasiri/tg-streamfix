@@ -63,19 +63,17 @@ def split_times(source: Video, report: Report) -> list[float]:
     """Times of the seek points that divide the video into parts of about equal size."""
     main = str(main_video(source)["index"])
     args = ["-v", "error", "-show_entries", "packet=stream_index,pts_time,size,flags", "-of", "compact"]
-    before, start, keys = 0, math.inf, []
+    before, keys = 0, []
     for row in run("Reading packets", "ffprobe", [*args, "-i", str(source.path)], report).splitlines():
         packet = dict(field.split("=", 1) for field in row.split("|") if "=" in field)
-        if packet.get("pts_time", "N/A") != "N/A":
-            time = float(packet["pts_time"])
-            start = min(start, time)
-            if packet["stream_index"] == main and "K" in packet["flags"]:
-                keys.append((before, time))
+        if packet.get("pts_time", "N/A") != "N/A" and packet["stream_index"] == main and "K" in packet["flags"]:
+            keys.append((before, float(packet["pts_time"])))
         before += int(packet.get("size", 0))
     count = math.ceil(source.path.stat().st_size / PART_SIZE)
     cuts = {min(keys, key=lambda key: abs(key[0] - before * i / count))[1] for i in range(1, count) if keys}
-    # FFmpeg counts from the first timestamp and cuts at the first seek point from the given time on, so a bit early.
-    times = sorted(time - start - 0.5 for time in cuts if time - start > 0.5)
+    # FFmpeg counts from the start of this track, even if another starts earlier, and cuts at the first seek point
+    # from the given time on, so a bit early.
+    times = sorted(time - keys[0][1] - 0.5 for time in cuts if time - keys[0][1] > 0.5)
     if not times:
         raise StreamfixError("Cannot split: the video has no seek point to cut at.")
     return times
