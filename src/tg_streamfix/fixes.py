@@ -25,6 +25,7 @@ AUDIO_TIMING_LIMIT = 32768  # timing entries, 256 KB of the header
 COPY_NAME = re.compile(r"_(streamfix|fixed|30fps)(_\d+)?$")  # what free_output_path() adds; "_fixed" until 0.1.0
 SEEK_GAP = 60  # frames between seek points after re-encoding, 2 seconds at 30 fps
 
+ALREADY_30FPS = "The video is already 30 fps or lower."
 GPU_MISSING = "GPU encoding not available. Update the Nvidia driver, or run again with --cpu (very slow)."
 
 
@@ -146,17 +147,14 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     """Encode the first video track again at 30 fps and about the same bitrate. Other tracks are copied."""
     videos = [s for s in source.streams if s["codec_type"] == "video"]
     video = main_video(source)
-    rate = Fraction(video["r_frame_rate"])
-    average = video["avg_frame_rate"]  # 0/0 when unknown
-    # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
-    if rate <= 30 and (average == "0/0" or Fraction(average) < 31):
-        raise StreamfixError("The video is already 30 fps or lower.")
+    if not above_30fps(source):
+        raise StreamfixError(ALREADY_30FPS)
     bitrate = video_bitrate(source, video)
     find("ffmpeg")  # or the GPU check would blame the GPU
     find("MP4Box")  # fail now, not after a long encode
     if "hevc_nvenc" in encoder:
         check_gpu(report)
-    fps = "30000/1001" if rate.denominator == 1001 else "30"
+    fps = "30000/1001" if Fraction(video["r_frame_rate"]).denominator == 1001 else "30"
 
     nth = f"v:{videos.index(video)}"  # cover art can come before the video
 
@@ -167,6 +165,13 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     # FFmpeg alone can store every audio packet separately, which keeps the header of long videos too big.
     run("Re-encoding", "ffmpeg", [*args, "-movie_timescale", "1000", str(step)], report, length(source))
     interleave(step, target, report)
+
+
+def above_30fps(source: Video) -> bool:
+    video = main_video(source)
+    average = video["avg_frame_rate"]  # 0/0 when unknown
+    # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
+    return Fraction(video["r_frame_rate"]) > 30 or average != "0/0" and Fraction(average) >= 31
 
 
 def length(video: Video) -> float:
@@ -241,6 +246,11 @@ def verify(source: Video, target: Path, report: Report) -> Video:
 
 def verify_split(source: Video, parts: list[Video], report: Report) -> None:
     """Check that the parts hold all of the original between them, with audio and video still in step."""
+    if any(part.cut_at is not None for part in parts):
+        raise StreamfixError("The parts were rejected: the data of one is cut off.")
+    # Chapter thumbnails have a track, unlike cover art, but SPLIT_MAPS leaves out both.
+    pictures = [int(s["id"], 16) for s in source.streams if s["disposition"]["attached_pic"]]
+    source = source._replace(tracks=[t for t in source.tracks if t.id not in pictures])
     if any(t.has_cuts for v in [source, *parts] for t in v.tracks if t.kind in ("vide", "soun")):
         raise StreamfixError("The parts were rejected: cuts in an edit list make their timing uncheckable.")
     if any(part.path.stat().st_size > FREE_LIMIT for part in parts):

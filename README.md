@@ -104,7 +104,7 @@ This video is over 2 GB.
 2  split into parts under 2 GB
 ```
 
-Splitting cuts the video at jump points into parts of about equal size, without re-encoding, then fixes each part as needed. They are saved as `sample_a_part1_streamfix.mp4`, `sample_a_part2_streamfix.mp4` and so on. Before saving, it checks that the parts hold the video and audio, still in sync. If one part fails, none is saved.
+Splitting cuts the video at jump points into parts of about equal size, without re-encoding, then fixes each part as needed. They are saved as `sample_a_part1_streamfix.mp4`, `sample_a_part2_streamfix.mp4` and so on. Before saving, it checks that the parts hold the video and audio, still in sync. If one part fails, none is saved. With `--30fps`, a part that is already at 30 fps or lower is not re-encoded.
 
 Cover art and chapters are left out. With some videos, a few frames at the start of a part don't show. Splitting needs free disk space of about twice the video's size, or three times for an incomplete file.
 

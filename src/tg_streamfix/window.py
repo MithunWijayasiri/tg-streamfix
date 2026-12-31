@@ -260,7 +260,6 @@ class Window(tools.Screen):
     def ask(self, question: list[str]) -> str:
         self.step("Waiting for your choice")
         self.answer, self.question = None, question
-        self.typed = ""  # such as a key pressed during the video before
         try:
             while self.answer is None:
                 self.draw()

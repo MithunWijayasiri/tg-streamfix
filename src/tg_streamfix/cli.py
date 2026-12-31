@@ -16,8 +16,10 @@ from . import tools
 from .detect import HEADER_LIMIT, Action, Video, decide, describe_streams, read_video
 from .errors import StreamfixError
 from .fixes import (
+    ALREADY_30FPS,
     FREE_LIMIT,
     PREMIUM_LIMIT,
+    above_30fps,
     count_other_tracks,
     expand,
     faststart,
@@ -245,6 +247,8 @@ def finish(label: str, saved: Path, original: Video, copy: Video, result: dict) 
 
 def fix_split(original: Video, video: Video, reencode: list | None, report: Report, result: dict) -> None:
     """Cut `video` into parts and fix each. `video` is `original`, or the complete part of it."""
+    if reencode and not above_30fps(video):
+        raise StreamfixError(ALREADY_30FPS)
     line("Split", "into parts under 2 GB... ", end="")
     if tools.screen:
         tools.screen.step("Split: into parts")
@@ -260,17 +264,24 @@ def fix_split(original: Video, video: Video, reencode: list | None, report: Repo
         try:
             for number, part in enumerate(parts, 1):
                 name = original.path.with_name(f"{original.path.stem}_part{number}.mp4")
-                action = decide(part.header, part.no_length)
-                if reencode or action is not Action.NONE:
-                    _, apply, path, _ = save_fixed(part, reencode or FIXES[action], name, report, result)
+                steps = FIXES.get(decide(part.header, part.no_length))
+                if reencode and above_30fps(part):  # the frame rate can change along the video
+                    steps = reencode
+                if steps:
+                    _, apply, path, _ = save_fixed(part, steps, name, report, result)
                     saved.append(path)
                     retimed = retimed or apply is retime
                 else:
                     saved.append(part.path.rename(free_output_path(name, "_streamfix")))
+                if saved[-1].stat().st_size > FREE_LIMIT:  # re-encoding only aims at a bitrate
+                    raise StreamfixError(f"Part {number} is over 2 GB after its fix, so no part was kept.")
         except BaseException:
             # Some of the parts would pass for the whole video.
             for path in saved:
-                path.unlink()
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:  # such as one open in a player; raising would hide why the split failed
+                    note(result, "Note", f"Could not remove {path.name}. Delete it yourself: it is only one part.")
             raise
     result.update(fix="Split", parts=[str(path) for path in saved])
     for path in saved:

@@ -70,6 +70,8 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - Bot uploading a file over the limit cuts it itself → the header it uploads is not the one the tool built, so a playback test of such a file says nothing about the fix.
 - Incomplete file: split only if the recovered part is still over `FREE_LIMIT`.
 - Parts leave out cover art and chapters. One part fails → remove the saved ones, or they pass for the whole video.
+- `--30fps`: whole video checked before the split. A part already at 30 fps or lower gets the usual fixes, as the frame rate can change along the video.
+- Re-encoding aims at a bitrate, so size is not capped → each part is checked against `FREE_LIMIT` again after its fix.
 - Segment muxer drops packets an edit list hides over 1 s before the start → `verify_split` allows that, before time 0 only.
 - Open GOP: 2-3 frames at a part's start can't be decoded. Accepted: lossless.
 
