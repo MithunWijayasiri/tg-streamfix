@@ -389,7 +389,7 @@ def test_time_before_a_late_start_is_not_recovered_data(tmp_path):
     late = Track("vide", 1000, [(100, 10)], [], 2, False, 1, 1, 100, 1, missing_from=2.05)
     video = Video(tmp_path / "sample_a.mp4", Header(8, True), [], [late])
     with pytest.raises(StreamfixError, match="almost no video data"):
-        cli.fix_incomplete(video, None, Report(video.path), {})
+        cli.fix_incomplete(video, None, False, Report(video.path), {})
 
 
 @needs_ffmpeg
@@ -888,3 +888,123 @@ def test_unreadable_folder(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(Path, "iterdir", denied)
     assert run(monkeypatch, tmp_path, "--json") == 1
     assert "Access is denied" in json.loads(capsys.readouterr().out)["error"]
+
+
+def limits(monkeypatch, path, premium=False):
+    """Make `path` count as too big to upload, so that it splits in two."""
+    size = path.stat().st_size
+    for module in (cli, fixes):
+        monkeypatch.setattr(module, "FREE_LIMIT", size * 9 // 10)
+    monkeypatch.setattr(cli, "PREMIUM_LIMIT", size * 2 if premium else size * 9 // 10)
+    monkeypatch.setattr(fixes, "PART_SIZE", size * 6 // 10)
+
+
+def samples(path, kind):
+    tracks = read_tracks(path, read_boxes(path))
+    return [sum(count for count, _ in t.timing) for t in tracks if t.kind == kind]
+
+
+@needs_ffmpeg
+def test_splits_a_video_too_big_to_upload(monkeypatch, tmp_path, capsys):
+    folder = tmp_path / "100% sample"  # "%" means something to the segment muxer
+    folder.mkdir()
+    path = make_video(folder)
+    limits(monkeypatch, path)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    parts = [Path(part) for part in result["parts"]]
+    assert [p.name for p in parts] == [f"{path.stem}_part{n}_streamfix.mp4" for n in (1, 2)]
+    assert result["fix"] == "Split" and result["output"] is None
+    for kind in ("vide", "soun"):
+        assert [sum(n) for n in zip(*(samples(p, kind) for p in parts))] == samples(path, kind)
+    assert all(find_header(read_boxes(p)).at_start for p in parts)
+    assert sorted(folder.iterdir()) == sorted([path, *parts])
+
+
+@needs_ffmpeg
+def test_script_keeps_one_file_under_the_premium_limit(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path, "-movflags", "+faststart")
+    limits(monkeypatch, path, premium=True)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["parts"] is None
+    assert result["notes"] == ["Over 2 GB: uploading it as one file needs Telegram Premium."]
+
+
+@pytest.mark.parametrize(("answers", "splits"), [(["1"], False), (["", "3", "2"], True)], ids=["keep", "split"])
+def test_asks_in_a_terminal(monkeypatch, tmp_path, answers, splits):
+    path = tmp_path / "sample_a.mp4"
+    path.write_bytes(b"x" * 10)
+    limits(monkeypatch, path, premium=True)
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(cli.sys.stdout, "isatty", lambda: True)
+    replies = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
+    assert cli.wants_split(path, cli.parse([str(path)]), {"notes": []}) is splits
+
+
+@needs_ffmpeg
+def test_no_part_is_left_when_one_fails(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    limits(monkeypatch, path)
+    real, calls = cli.free_output_path, []
+
+    def fail_second(*args):
+        calls.append(args)
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        return real(*args)
+
+    monkeypatch.setattr(cli, "free_output_path", fail_second)
+    assert run(monkeypatch, path) == 1
+    assert [p.name for p in tmp_path.glob("*.mp4")] == [path.name]
+
+
+@needs_ffmpeg
+def test_rejects_parts_that_miss_data(monkeypatch, tmp_path):
+    path = make_video(tmp_path)
+    limits(monkeypatch, path)
+    report = Report(path)
+    source = read_video(path, report)
+    folder = tmp_path / "parts"
+    folder.mkdir()
+    parts = fixes.split(source, folder, report)
+    with pytest.raises(StreamfixError, match="data is missing"):
+        fixes.verify_split(source, parts[:1], report)
+
+
+@needs_ffmpeg
+def test_splits_the_complete_part_of_a_cut_off_file(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path, "-movflags", "+faststart")
+    cut_off(path, 0.9)
+    limits(monkeypatch, path)
+    monkeypatch.setattr(cli, "FREE_LIMIT", path.stat().st_size // 2)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert len(result["parts"]) == 2 and result["seconds_missing"] > 0
+
+
+@needs_ffmpeg
+def test_complete_part_under_the_limit_is_not_split(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path, "-movflags", "+faststart")
+    cut_off(path)
+    limits(monkeypatch, path)
+    # Just under the file's size: its complete part fits, as the copy's header is smaller.
+    monkeypatch.setattr(cli, "FREE_LIMIT", path.stat().st_size - 1)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["parts"] is None and result["output"]
+
+
+@needs_ffmpeg
+def test_splits_a_video_with_hidden_audio_before_its_start(monkeypatch, tmp_path, capsys):
+    source = make_video(tmp_path, "-g", "60")
+    path = tmp_path / "trimmed.mp4"
+    # Starts at the seek point before 1.5 s, and the edit list hides what comes before.
+    args = ["ffmpeg", "-v", "error", "-ss", "1.5", "-i", str(source), "-map", "0", "-c", "copy", str(path)]
+    subprocess.run(args, check=True)
+    limits(monkeypatch, path)
+    assert run(monkeypatch, path, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert len(result["parts"]) == 2
+    assert sum(samples(Path(p), "soun")[0] for p in result["parts"]) < samples(path, "soun")[0]

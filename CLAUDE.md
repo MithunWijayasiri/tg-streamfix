@@ -1,6 +1,6 @@
 # tg-streamfix
 
-Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed copy. FFmpeg and MP4Box do the video work. Fix 1 (faststart), Fix 2 (regroup) and Fix 3 (retime, then regroup) are built; none re-encodes. `--30fps` (`--cpu`) re-encodes first video track, only on request. An incomplete file first has its complete part copied (no joining of parts).
+Python CLI. Finds why an MP4 won't stream in Telegram Desktop and writes a fixed copy. FFmpeg and MP4Box do the video work. Fix 1 (faststart), Fix 2 (regroup) and Fix 3 (retime, then regroup) are built; none re-encodes. `--30fps` (`--cpu`) re-encodes first video track, only on request. An incomplete file first has its complete part copied (no joining of parts). A file over 2,000 MiB can be split into parts.
 
 ## Commands
 
@@ -18,7 +18,7 @@ tg-streamfix samples
 - `src/tg_streamfix/boxes.py`: top-level MP4 box reader
 - `src/tg_streamfix/tracks.py`: header tables per track: timing entries, chunks, seek points
 - `src/tg_streamfix/detect.py`: `Video` (header, streams, tracks), ffprobe reading, decision rules, `HEADER_LIMIT`
-- `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, checks on the fixed copy, output names, videos in a folder
+- `src/tg_streamfix/fixes.py`: Fix 1 to 3, `--30fps` re-encode, split, checks on the fixed copy and parts, output names, videos in a folder
 - `src/tg_streamfix/tools.py`: finds and runs FFmpeg, ffprobe, MP4Box, progress bar
 - `src/tg_streamfix/report.py`: report beside the video (`sample_a_report.txt`), no file names, paths or metadata tags inside
 - `src/tg_streamfix/cli.py`: arguments, terminal output, `--json` result, `own_window()`
@@ -48,7 +48,8 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - `HEADER_LIMIT` is 7 MiB:
   - For files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule.
   - The margin covers the few parts read besides the header.
-  - Largest header confirmed playing: 6.98 MiB (fixed `sample_b.mp4`).
+  - Largest header confirmed playing: 6.996 MiB (real video, 2:11:12 of it, after Fix 2).
+  - A small low-bitrate generated sample with a 7.51 MiB header also played on Desktop. Limit unchanged until a high-bitrate and a real file play: real frames need more data before playback.
 - Fix 1 can grow the header (FFmpeg may store audio packets one by one) → goes on to Fix 2 and 3 if too big.
 - Fix 3 takes one H.264 or HEVC video and one AAC or Opus audio track.
 
@@ -59,6 +60,18 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - `-copyts` is needed: without it `-t` counts from the first timestamp and lets a partial packet in when that is later than 0.
 - A warning says how much is missing, and keeps the window open.
 - No joining of parts: the tool fixes one video.
+
+### Split
+
+- Over `FREE_LIMIT` (2,000 MiB, free upload limit) → ask before any work: one file (Premium) or parts. Over `PREMIUM_LIMIT` (4,000 MiB) → split without asking.
+- Can't ask (piped, `--json`) → keep one file and add a note. No flag until someone needs it.
+- `--check` never asks.
+- Parts cut at seek points by size, not time (bitrate varies), aiming at `PART_SIZE` (1,900 MiB). Then each gets the usual fixes.
+- Bot uploading a file over the limit cuts it itself → the header it uploads is not the one the tool built, so a playback test of such a file says nothing about the fix.
+- Incomplete file: split only if the recovered part is still over `FREE_LIMIT`.
+- Parts leave out cover art and chapters. One part fails → remove the saved ones, or they pass for the whole video.
+- Segment muxer drops packets an edit list hides over 1 s before the start → `verify_split` allows that, before time 0 only.
+- Open GOP: 2-3 frames at a part's start can't be decoded. Accepted: lossless.
 
 ### Missing video length
 
@@ -121,6 +134,7 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 | `sample_b.mp4` after Fix 2, `sample_c.mp4` after Fix 3 | Plays | Plays |
 | Real video with 13.6 MiB header, unfixed | Fails | Plays |
 | Same video after Fix 3 (5.5 MiB) | Plays | Plays, jump works |
+| First 2:11:12 of a real 2,092 MiB video after Fix 2 (6.996 MiB header) | Plays | Plays |
 
 ## Full-size sample videos
 
