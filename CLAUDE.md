@@ -49,7 +49,7 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
   - For files over 10 MiB, Telegram Desktop gives up once it has read 64 different 128 KB parts (8 MiB) before playback starts (`headerWontBeFilled()` in tdesktop `media_streaming_reader.cpp`). Header position does not matter for this rule.
   - The margin covers the few parts read besides the header.
   - Largest header confirmed playing: 6.996 MiB (real video, 2:11:12 of it, after Fix 2).
-  - A small low-bitrate generated sample with a 7.51 MiB header also played on Desktop. Limit unchanged until a high-bitrate and a real file play: real frames need more data before playback.
+  - Generated samples with a 7.51 MiB header also played: a small low-bitrate one (Desktop) and a 1080p HEVC 10-bit one at about 1.9 Mbps (Desktop and phone). Limit unchanged until a real file with a 7 to 7.5 MiB header plays (`TODO` at `HEADER_LIMIT`): real frames can need more data before playback.
 - Fix 1 can grow the header (FFmpeg may store audio packets one by one) → goes on to Fix 2 and 3 if too big.
 - Fix 3 takes one H.264 or HEVC video and one AAC or Opus audio track.
 
