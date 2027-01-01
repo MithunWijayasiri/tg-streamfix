@@ -411,8 +411,7 @@ class Window(tools.Screen):
         )
         shown: set[int] = set()
         left = height - 1  # the line that counts the others
-        if states[order[0]] is State.RUNNING or min(map(len, blocks)) > left:
-            blocks[order[0]] = blocks[order[0]][: max(1, left)]  # part of a very long name is better than nothing
+        blocks[order[0]] = blocks[order[0]][: max(1, left)]  # part of a very long name is better than nothing
         for i in order:
             if len(blocks[i]) > left:
                 continue

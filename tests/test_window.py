@@ -356,6 +356,14 @@ def test_very_long_name_does_not_hide_the_current_video():
     assert "Fix 2: regroup" in text_of(shown, 79, 18)
 
 
+def test_very_long_name_does_not_hide_a_failed_video():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_" * 30 + ".mp4", "sample_b.mp4"])
+    shown.queue[0].state, shown.queue[0].result["error"] = State.FAILED, "broken"
+    shown.queue[1].state = State.FINE
+    assert "failed: broken" in text_of(shown, 79, 20)
+
+
 def test_long_queue_keeps_the_failed_and_the_current_video_in_view():
     shown = Window(lambda video, result: None)
     shown.add([f"sample_{i}.mp4" for i in range(40)])

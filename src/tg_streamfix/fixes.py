@@ -74,6 +74,8 @@ def split_times(source: Video, report: Report) -> list[float]:
         if end - start > PART_SIZE:  # the part has no room for what follows this seek point
             cuts.append(time)
             start = position
+    if not cuts and len(keys) > 1:  # the file is over the limit only through other data, such as padding
+        cuts.append(min(keys[1:], key=lambda key: abs(key[0] - before / 2))[1])
     # FFmpeg counts from the start of this track, even if another starts earlier, and cuts at the first seek point
     # from the given time on, so a bit early.
     times = sorted(time - keys[0][1] - 0.5 for time in cuts if time - keys[0][1] > 0.5)
