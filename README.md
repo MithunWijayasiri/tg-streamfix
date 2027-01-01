@@ -151,7 +151,7 @@ The copy is saved next to the original (`sample_a_streamfix.mp4`, or `sample_a_3
 | `Header position may not be the cause` | Try the fixed copy. If it won't play either, the cause is something else |
 | `Check the audio sync near the end of the copy` | Play the end of the fixed copy and check that sound and picture match |
 | `Data tracks left out` | Extras such as timecode were not copied. Video, audio and subtitles are unaffected |
-| `Cannot rebuild safely` or `Could not fix without re-encoding` | Try `--30fps`. It only helps videos above 30 fps |
+| `Cannot rebuild safely` or `Could not fix without re-encoding` | If the video is over 2 GB, run again and choose to split it: each part gets a smaller header. Otherwise try `--30fps`, which only helps videos above 30 fps |
 | `The fixed copy was rejected` | The copy failed a check and was not saved. If the video is above 30 fps, try `--30fps` if you haven't already |
 | `GPU encoding not available` | Update the Nvidia driver, or add `--cpu` (very slow) |
 | `already 30 fps or lower`, `no video track` or `bitrate of the video is unknown` | `--30fps` can't help with this video |

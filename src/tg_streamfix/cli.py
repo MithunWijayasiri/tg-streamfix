@@ -344,7 +344,11 @@ def save_fixed(video: Video, steps: list, name: Path, report: Report, result: di
         print()
         if reencoded:
             raise StreamfixError("The header is still too big at 30 fps.")
-        raise StreamfixError("Could not fix without re-encoding. You can try --30fps.")
+        if video.path.stat().st_size > FREE_LIMIT:  # each part gets a smaller header
+            advice = "Run again and choose to split the video into parts."
+        else:
+            advice = "You can try --30fps."
+        raise StreamfixError(f"Could not fix without re-encoding. {advice}")
     return label, apply, saved, copy
 
 

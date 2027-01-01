@@ -780,6 +780,20 @@ def test_still_too_big(monkeypatch, tmp_path, capsys):
 
 
 @needs_ffmpeg
+@needs_mp4box
+@pytest.mark.parametrize("big", [False, True])
+def test_suggests_splitting_a_big_video_that_stays_too_big(monkeypatch, tmp_path, capsys, big):
+    path = make_uneven_video(tmp_path)
+    if big:
+        limits(monkeypatch, path, premium=True)
+    monkeypatch.setattr("tg_streamfix.detect.HEADER_LIMIT", 100)
+    assert run(monkeypatch, path) == 1
+    error = capsys.readouterr().err
+    assert "Could not fix without re-encoding." in error
+    assert ("choose to split the video into parts" in error) is big
+
+
+@needs_ffmpeg
 def test_fix_fails(monkeypatch, tmp_path, capsys):
     def fail(source, target, report):
         target.write_bytes(b"partial")
