@@ -1,5 +1,4 @@
 import itertools
-import math
 import os
 import re
 from bisect import bisect_right
@@ -18,7 +17,7 @@ MAPS = ["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"]
 SPLIT_MAPS = ["-map", "0:V?", "-map", "0:a?", "-map", "0:s?"]
 FREE_LIMIT = 2000 * 1024 * 1024  # largest upload without Telegram Premium
 PREMIUM_LIMIT = 4000 * 1024 * 1024
-PART_SIZE = 1900 * 1024 * 1024  # aimed for, so that uneven seek points don't push a part over FREE_LIMIT
+PART_SIZE = 1945 * 1024 * 1024  # 1.90 GB, just under FREE_LIMIT: leaves room for the header and re-encoding
 MAX_DURATION_CHANGE = 0.1  # seconds
 MAX_TIME_SHIFT = 0.05  # seconds a single frame may move
 AUDIO_TIMING_LIMIT = 32768  # timing entries, 256 KB of the header
@@ -60,7 +59,7 @@ def split(source: Video, folder: Path, report: Report) -> list[Video]:
 
 
 def split_times(source: Video, report: Report) -> list[float]:
-    """Times of the seek points that divide the video into parts of about equal size."""
+    """Times of the seek points that fill each part up to PART_SIZE. The last part gets the rest."""
     main = str(main_video(source)["index"])
     args = ["-v", "error", "-show_entries", "packet=stream_index,pts_time,size,flags", "-of", "compact"]
     before, keys = 0, []
@@ -69,8 +68,14 @@ def split_times(source: Video, report: Report) -> list[float]:
         if packet.get("pts_time", "N/A") != "N/A" and packet["stream_index"] == main and "K" in packet["flags"]:
             keys.append((before, float(packet["pts_time"])))
         before += int(packet.get("size", 0))
-    count = math.ceil(source.path.stat().st_size / PART_SIZE)
-    cuts = {min(keys, key=lambda key: abs(key[0] - before * i / count))[1] for i in range(1, count) if keys}
+    cuts, start = [], 0
+    ends = [position for position, _ in keys[1:]] + [before]
+    for (position, time), end in zip(keys, ends):
+        if end - start > PART_SIZE:  # the part has no room for what follows this seek point
+            cuts.append(time)
+            start = position
+    if not cuts and len(keys) > 1:  # the file is over the limit only through other data, such as padding
+        cuts.append(min(keys[1:], key=lambda key: abs(key[0] - before / 2))[1])
     # FFmpeg counts from the start of this track, even if another starts earlier, and cuts at the first seek point
     # from the given time on, so a bit early.
     times = sorted(time - keys[0][1] - 0.5 for time in cuts if time - keys[0][1] > 0.5)

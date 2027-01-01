@@ -936,6 +936,28 @@ def test_splits_a_video_too_big_to_upload(monkeypatch, tmp_path, capsys):
 
 
 @needs_ffmpeg
+def test_fills_the_first_part_and_leaves_the_rest_to_the_last(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path, "-g", "10")
+    limits(monkeypatch, path)
+    size = path.stat().st_size
+    monkeypatch.setattr(fixes, "PART_SIZE", size * 7 // 10)
+    assert run(monkeypatch, path, "--json") == 0
+    first, rest = (Path(p).stat().st_size / size for p in json.loads(capsys.readouterr().out)["parts"])
+    assert 0.6 < first < 0.75 and rest < 0.45
+
+
+@needs_ffmpeg
+def test_splits_a_file_that_is_too_big_only_through_padding(monkeypatch, tmp_path, capsys):
+    path = make_video(tmp_path)
+    size = path.stat().st_size
+    with path.open("ab") as file:
+        file.write(size.to_bytes(4, "big") + b"free" + bytes(size - 8))
+    limits(monkeypatch, path)
+    assert run(monkeypatch, path, "--json") == 0
+    assert len(json.loads(capsys.readouterr().out)["parts"]) == 2
+
+
+@needs_ffmpeg
 def test_script_keeps_one_file_under_the_premium_limit(monkeypatch, tmp_path, capsys):
     path = make_video(tmp_path, "-movflags", "+faststart")
     limits(monkeypatch, path, premium=True)

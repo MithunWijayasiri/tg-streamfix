@@ -66,7 +66,7 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - Over `FREE_LIMIT` (2,000 MiB, free upload limit) → ask before any work: one file (Premium) or parts. Over `PREMIUM_LIMIT` (4,000 MiB) → split without asking.
 - Can't ask (piped, `--json`) → keep one file and add a note. No flag until someone needs it.
 - `--check` never asks.
-- Parts cut at seek points by size, not time (bitrate varies), aiming at `PART_SIZE` (1,900 MiB). Then each gets the usual fixes.
+- Parts cut at seek points by size, not time (bitrate varies): each filled up to `PART_SIZE` (1.90 GB, just under Telegram's free limit: room for header and re-encoding), last one holds the rest. Not equal sizes: user's choice. Then each gets the usual fixes.
 - Bot uploading a file over the limit cuts it itself → the header it uploads is not the one the tool built, so a playback test of such a file says nothing about the fix.
 - Incomplete file: split only if the recovered part is still over `FREE_LIMIT`.
 - Parts leave out cover art and chapters. One part fails → remove the saved ones, or they pass for the whole video.
@@ -116,6 +116,7 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open.
 - Ctrl+C cancels the current video, never ends the window.
 - Fixes run in the main thread, because Ctrl+C arrives there; reading the console and queueing run in threads.
+- Long file names wrap, column widths follow the window size. Own `wrap()`, because `textwrap` counts characters and some take two places on screen.
 - Mouse selection is on, so errors can be copied. Windows holds back output during a selection, and the fix with it → `draw()` writes nothing while `selecting()`. A plain click selects one character and would look like a freeze → `selecting()` ends it with Esc. A selection keeps the window open.
 - Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, drag in their folder, or drop several on the exe icon.
 - Draw only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
