@@ -66,7 +66,7 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - Over `FREE_LIMIT` (2,000 MiB, free upload limit) → ask before any work: one file (Premium) or parts. Over `PREMIUM_LIMIT` (4,000 MiB) → split without asking.
 - Can't ask (piped, `--json`) → keep one file and add a note. No flag until someone needs it.
 - `--check` never asks.
-- Parts cut at seek points by size, not time (bitrate varies), aiming at `PART_SIZE` (1,900 MiB). Then each gets the usual fixes.
+- Parts cut at seek points by size, not time (bitrate varies): each filled up to `PART_SIZE` (1.90 GB, just under Telegram's free limit: room for header and re-encoding), last one holds the rest. Not equal sizes: user's choice. Then each gets the usual fixes.
 - Bot uploading a file over the limit cuts it itself → the header it uploads is not the one the tool built, so a playback test of such a file says nothing about the fix.
 - Incomplete file: split only if the recovered part is still over `FREE_LIMIT`.
 - Parts leave out cover art and chapters. One part fails → remove the saved ones, or they pass for the whole video.
