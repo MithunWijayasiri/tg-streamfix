@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import sys
-import textwrap
 import time
 import traceback
 import unicodedata
@@ -17,6 +16,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from importlib.metadata import version
 from io import StringIO
+from itertools import zip_longest
 from pathlib import Path
 from queue import Empty, Queue
 from threading import RLock, Thread
@@ -151,6 +151,22 @@ def clip(text: str, width: int) -> str:
             break
         kept += char
     return kept + "…" if width > 0 else ""
+
+
+def wrap(text: str, width: int) -> list[str]:
+    """Break text into lines of a width on screen, at spaces if possible. textwrap counts characters, not their width."""
+    text, lines = re.sub(r"[\t\r\n]", " ", text), []
+    while sum(map(char_width, text)) > width:
+        used = end = 0
+        while (used := used + char_width(text[end])) <= width:
+            end += 1
+        space = text.rfind(" ", 1, end + 1)
+        # A word too long for any line, such as a path, starts on this one.
+        if space > 0 and sum(map(char_width, text[space + 1 :].split(" ")[0])) <= width:
+            end = space
+        lines.append(text[:end])
+        text = text[end:].lstrip(" ")
+    return [*lines, text]
 
 
 def pad(text: str, width: int) -> str:
@@ -379,10 +395,12 @@ class Window(tools.Screen):
 
     def rows(self, width: int, height: int) -> list[Line]:
         """The queue. If it doesn't fit, the current video and the failed ones go first."""
-        name_width = max(16, min(36, max(sum(map(char_width, Path(entry.path).name)) for entry in self.queue)))
+        longest = max(sum(map(char_width, Path(entry.path).name)) for entry in self.queue)
+        # Names may take half the window, or all that a step and its full progress bar leave free.
+        name_width = max(16, min(longest, max(width // 2 - 5, width - 69)))
         blocks = [self.block(entry, name_width, width) for entry in self.queue]
         if sum(map(len, blocks)) > height:
-            blocks = [self.shorten(block) for block in blocks]
+            blocks = [self.block(entry, name_width, width, short=True) for entry in self.queue]
         if sum(map(len, blocks)) <= height:
             return [line for block in blocks for line in block]
         states = [entry.state for entry in self.queue]
@@ -393,6 +411,8 @@ class Window(tools.Screen):
         )
         shown: set[int] = set()
         left = height - 1  # the line that counts the others
+        if states[order[0]] is State.RUNNING or min(map(len, blocks)) > left:
+            blocks[order[0]] = blocks[order[0]][: max(1, left)]  # part of a very long name is better than nothing
         for i in order:
             if len(blocks[i]) > left:
                 continue
@@ -401,30 +421,30 @@ class Window(tools.Screen):
         lines = [line for i in sorted(shown) for line in blocks[i]]
         return [*lines, [(f"   … {len(blocks) - len(shown)} more not shown", GREY)]]
 
-    def shorten(self, block: list[Line]) -> list[Line]:
-        """Cut a long reason, but keep every line of the report's path."""
-        last = len(block) - 1
-        report = next((i for i, line in enumerate(block) if line[-1][0].lstrip().startswith("details in ")), last)
-        return [*block[:2], [*block[2], ("…", GREY)], *block[report:]] if report > 3 else block
-
-    def block(self, entry: Entry, name_width: int, width: int) -> list[Line]:
+    def block(self, entry: Entry, name_width: int, width: int, short: bool = False) -> list[Line]:
+        """The name on the left, what happens to the video on the right, each on as many lines as it needs."""
         mark, color, _ = entry.state.value
-        name = pad(Path(entry.path).name, name_width) + "  "
-        indent = " " * (name_width + 5)
-        start: Line = [(f" {mark} ", color)]
+        name_color = {State.WAITING: GREY, State.RUNNING: WHITE}.get(entry.state, PLAIN)
+        space = max(10, width - name_width - 5)
         if entry.state is State.WAITING:
-            return [[*start, (name + "waiting", GREY)]]
-        if entry.state is not State.RUNNING:
-            texts = [
-                (part, color)
-                for text, color in entry.outcome()
-                for part in textwrap.wrap(text, max(20, width - len(indent)))
-            ]
-            first, *others = texts
-            return [[*start, (name, PLAIN), first], *([(indent + text, color)] for text, color in others)]
-        line: Line = [*start, (name, WHITE), (pad(entry.step or "reading the video...", 29), PLAIN)]
+            texts: list[Line] = [[("waiting", GREY)]]
+        elif entry.state is State.RUNNING:
+            texts = self.running(entry, space)
+        else:
+            texts = [[(part, color)] for text, color in entry.outcome() for part in wrap(text, space)]
+            report = next((i for i, [(text, _)] in enumerate(texts) if text.startswith("details in")), len(texts) - 1)
+            if short and report > 3:  # cut a long reason, but keep every line of the report's path
+                texts = [*texts[:2], [*texts[2], ("…", GREY)], *texts[report:]]
+        names = wrap(Path(entry.path).name, name_width)
+        return [
+            [(f" {' ' if i else mark} ", color), (pad(name or "", name_width) + "  ", name_color), *(text or [])]
+            for i, (name, text) in enumerate(zip_longest(names, texts))
+        ]
+
+    def running(self, entry: Entry, space: int) -> list[Line]:
+        line: Line = [(pad(entry.step or "reading the video...", 29), PLAIN)]
         if entry.step and entry.percent is not None:
-            bar = max(0, min(30, width - len(indent) - 29 - 5))
+            bar = max(0, min(30, space - 29 - 5))
             full = bar * entry.percent // 100
             line += [("█" * full, BLUE), ("░" * (bar - full), GREY), (f" {entry.percent:3}%", PLAIN)]
         elif entry.step:
@@ -433,5 +453,5 @@ class Window(tools.Screen):
         if header := entry.result.get("header"):
             size, position = header["size"] / 1024 / 1024, "at start" if header["at_start"] else "at end"
             limit = HEADER_LIMIT // 1024 // 1024
-            lines.append([(f"{indent}header {size:.1f} MB, {position} (limit {limit} MB)", GREY)])
+            lines.append([(f"header {size:.1f} MB, {position} (limit {limit} MB)", GREY)])
         return lines

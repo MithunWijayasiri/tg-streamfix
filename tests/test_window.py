@@ -329,6 +329,33 @@ def test_page_fits_the_window(width, height):
     assert all(sum(map(window.char_width, line)) <= width for line in lines)
 
 
+@pytest.mark.parametrize("name", ["sample_" * 15, "動画" * 30], ids=["narrow", "wide"])
+def test_long_names_show_in_full_and_follow_the_window_size(name):
+    shown = Window(lambda video, result: None)
+    shown.add([f"{name}.mp4"] * 3)
+    shown.queue[1].state = State.RUNNING
+    shown.queue[2].result["output"] = f"{name}_streamfix.mp4"
+    shown.queue[2].close()
+    heights = []
+    for width in (39, 79, 159, 199):
+        lines = shown.rows(width, 99)
+        assert "".join(line[1][0].strip() for line in lines) == f"{name}.mp4" * 3
+        output = "".join(line[2][0] for line in lines if line[0][1] == window.GREEN and len(line) > 2)
+        assert output.replace(" ", "") == f"fixed,savedas{name}_streamfix.mp4"
+        fixed = [line for line in lines if line[0][1] == window.GREEN]
+        assert all(sum(window.char_width(c) for text, _ in line for c in text) <= width for line in fixed)
+        heights.append(len(lines))
+    assert heights == sorted(heights, reverse=True) and heights[1] > heights[2]
+
+
+def test_very_long_name_does_not_hide_the_current_video():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_" * 35 + ".mp4", "sample_b.mp4"])
+    shown.queue[0].state = State.RUNNING
+    shown.step("Fix 2: regroup")
+    assert "Fix 2: regroup" in text_of(shown, 79, 18)
+
+
 def test_long_queue_keeps_the_failed_and_the_current_video_in_view():
     shown = Window(lambda video, result: None)
     shown.add([f"sample_{i}.mp4" for i in range(40)])

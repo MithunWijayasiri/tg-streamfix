@@ -116,6 +116,7 @@ Release: user runs the Release workflow (Actions → Release → Run workflow) a
 - All fixed or already fine → closes after 5 s, any key stops that. One failed, cancelled or with a problem found (`--check`) → stays open.
 - Ctrl+C cancels the current video, never ends the window.
 - Fixes run in the main thread, because Ctrl+C arrives there; reading the console and queueing run in threads.
+- Long file names wrap, column widths follow the window size. Own `wrap()`, because `textwrap` counts characters and some take two places on screen.
 - Mouse selection is on, so errors can be copied. Windows holds back output during a selection, and the fix with it → `draw()` writes nothing while `selecting()`. A plain click selects one character and would look like a freeze → `selecting()` ends it with Esc. A selection keeps the window open.
 - Windows 10 console pastes only the first file of a multi-file drop → docs say drag one at a time, drag in their folder, or drop several on the exe icon.
 - Draw only characters Consolas has (`√ × ► ○ •`): Windows 10 console can show boxes for others, such as `✓`.
