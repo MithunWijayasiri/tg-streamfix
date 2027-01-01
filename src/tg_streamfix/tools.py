@@ -27,6 +27,10 @@ class Screen:
     def progress(self, text: str, percent: int | None) -> None:
         raise NotImplementedError
 
+    def ask(self, question: list[str]) -> str:
+        """Wait for the user to choose "1" or "2"."""
+        raise NotImplementedError
+
 
 screen: Screen | None = None  # set by the exe window
 

@@ -16,6 +16,10 @@ from . import tools
 from .detect import HEADER_LIMIT, Action, Video, decide, describe_streams, read_video
 from .errors import StreamfixError
 from .fixes import (
+    ALREADY_30FPS,
+    FREE_LIMIT,
+    PREMIUM_LIMIT,
+    above_30fps,
     count_other_tracks,
     expand,
     faststart,
@@ -25,6 +29,7 @@ from .fixes import (
     reencode_gpu,
     regroup,
     retime,
+    split,
     verify,
     verify_recovery,
     verify_seek_gap,
@@ -46,6 +51,12 @@ FIXES = {
 CAUSES = {Action.FASTSTART: "header_at_end", Action.REGROUP: "header_too_big"}
 
 GREY, GREEN, YELLOW, RED = 90, 92, 93, 91
+
+SPLIT_QUESTION = [
+    "This video is over 2 GB.",
+    "1  keep one file (Telegram Premium, up to 4 GB)",
+    "2  split into parts under 2 GB",
+]
 
 
 def paint(text: str, color: int | None, file) -> str:
@@ -83,6 +94,31 @@ def note(result: dict, label: str, text: str, file=None) -> None:
     line(label, text, YELLOW, file=file)
 
 
+def wants_split(video: Path, args: argparse.Namespace, result: dict) -> bool:
+    """Whether to cut a video over the free upload limit into parts. Asked before any work starts."""
+    size = video.stat().st_size
+    if size <= FREE_LIMIT:
+        return False
+    if size > PREMIUM_LIMIT:
+        line("", "over 4 GB: too big to upload as one file, so it gets split", YELLOW)
+        return True
+    if tools.screen:
+        return tools.screen.ask(SPLIT_QUESTION) == "2"
+    if args.json or not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
+        note(result, "Note", "Over 2 GB: uploading it as one file needs Telegram Premium.")
+        return False
+    print()
+    for text in SPLIT_QUESTION:
+        line("", text)
+    while True:
+        try:
+            choice = input("Choose 1 or 2: ").strip()
+        except EOFError:
+            raise StreamfixError("No choice made.") from None
+        if choice in ("1", "2"):
+            return choice == "2"
+
+
 def process(path: Path, args: argparse.Namespace, report: Report, result: dict) -> None:
     """Diagnose and fix one video. Fills `result`, which --json prints."""
     if path.is_dir():
@@ -109,6 +145,8 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
         line("", f"incomplete file: data ends at {clock(cut_at)} of {clock(video.length)}", YELLOW)
         result["seconds_missing"] = round(video.length - cut_at, 3)
 
+    splitting = not args.check and wants_split(path, args, result)
+
     action = decide(header, video.no_length)
     # A header too big still wins.
     result["cause"] = "no_video_length" if video.no_length and action is Action.FASTSTART else CAUSES.get(action)
@@ -122,7 +160,9 @@ def process(path: Path, args: argparse.Namespace, report: Report, result: dict) 
         print()
         line("Result", "The file is incomplete. Run again without --check to keep the complete part.", YELLOW)
     elif cut_at is not None:
-        fix_incomplete(video, reencode, report, result)
+        fix_incomplete(video, reencode, splitting, report, result)
+    elif splitting:
+        fix_split(video, video, reencode, report, result)
     elif reencode:
         fix(video, video, reencode, report, result)
     elif action is Action.NONE:
@@ -162,7 +202,7 @@ def temporary_folder(parent: Path, result: dict):
             signal.signal(signal.SIGINT, handler)
 
 
-def fix_incomplete(video: Video, reencode: list | None, report: Report, result: dict) -> None:
+def fix_incomplete(video: Video, reencode: list | None, splitting: bool, report: Report, result: dict) -> None:
     """Keep the complete part of a cut-off video, then fix that as needed."""
     assert video.cut_at is not None
     # A track can start late, so the time before the first one is not data that was kept.
@@ -185,7 +225,10 @@ def fix_incomplete(video: Video, reencode: list | None, report: Report, result: 
             raise
         print(f"{mb(cut.header.size)}, OK")
         action = decide(cut.header, cut.no_length)
-        if reencode or action is not Action.NONE:
+        if splitting and cut.path.stat().st_size > FREE_LIMIT:
+            print()
+            fix_split(video, cut, reencode, report, result)
+        elif reencode or action is not Action.NONE:
             fix(video, cut, reencode or FIXES[action], report, result)
         else:
             print()
@@ -202,8 +245,65 @@ def finish(label: str, saved: Path, original: Video, copy: Video, result: dict) 
         note(result, "Note", f"Data tracks left out, such as timecode: {dropped}")
 
 
+def fix_split(original: Video, video: Video, reencode: list | None, report: Report, result: dict) -> None:
+    """Cut `video` into parts and fix each. `video` is `original`, or the complete part of it."""
+    if reencode and not above_30fps(video):
+        raise StreamfixError(ALREADY_30FPS)
+    line("Split", "into parts under 2 GB... ", end="")
+    if tools.screen:
+        tools.screen.step("Split: into parts")
+    saved: list[Path] = []
+    retimed = False
+    with temporary_folder(original.path.parent, result) as folder:
+        try:
+            parts = split(video, folder, report)
+        except (StreamfixError, OSError):
+            print("failed\n")
+            raise
+        print(f"{len(parts)} parts, OK\n")
+        try:
+            for number, part in enumerate(parts, 1):
+                name = original.path.with_name(f"{original.path.stem}_part{number}.mp4")
+                steps = FIXES.get(decide(part.header, part.no_length))
+                if reencode and above_30fps(part):  # the frame rate can change along the video
+                    steps = reencode
+                if steps:
+                    _, apply, path, _ = save_fixed(part, steps, name, report, result)
+                    saved.append(path)
+                    retimed = retimed or apply is retime
+                else:
+                    saved.append(part.path.rename(free_output_path(name, "_streamfix")))
+                if saved[-1].stat().st_size > FREE_LIMIT:  # re-encoding only aims at a bitrate
+                    raise StreamfixError(f"Part {number} is over 2 GB after its fix, so no part was kept.")
+        except BaseException:
+            # Some of the parts would pass for the whole video.
+            for path in saved:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:  # such as one open in a player; raising would hide why the split failed
+                    note(result, "Note", f"Could not remove {path.name}. Delete it yourself: it is only one part.")
+            raise
+    result.update(fix="Split", parts=[str(path) for path in saved])
+    for path in saved:
+        line("Saved", path.name, GREEN)
+    if dropped := count_other_tracks(original.streams) - count_other_tracks(parts[0].streams):
+        note(result, "Note", f"Data tracks left out, such as timecode: {dropped}")
+    if retimed:
+        note(result, "Note", "Check the audio sync near the end of each part.")
+
+
 def fix(original: Video, video: Video, steps: list, report: Report, result: dict) -> None:
     """Apply `steps` to `video` until one works. The copy is named after `original`."""
+    label, apply, saved, copy = save_fixed(video, steps, original.path, report, result)
+    finish(label, saved, original, copy, result)
+    if apply is faststart and not video.no_length:
+        note(result, "Note", "Header position may not be the cause. If the copy won't play either, it is something else.")
+    if apply is retime:
+        note(result, "Note", "Check the audio sync near the end of the copy.")
+
+
+def save_fixed(video: Video, steps: list, name: Path, report: Report, result: dict) -> tuple:
+    """Try `steps` on `video` and save the first good copy after `name`. Return its label, fix, path and contents."""
     for label, description, apply in steps:
         reencoded = apply in (reencode_gpu, reencode_cpu)
         if apply in (regroup, retime):
@@ -226,7 +326,7 @@ def fix(original: Video, video: Video, steps: list, report: Report, result: dict
                     if apply is retime:
                         verify_timing(video, copy, report)
                 if not copy.header.too_big:
-                    saved = target.rename(free_output_path(original.path, "_30fps" if reencoded else "_streamfix"))
+                    saved = target.rename(free_output_path(name, "_30fps" if reencoded else "_streamfix"))
         except (StreamfixError, OSError) as error:
             # MP4Box can't read a header that times too few samples. FFmpeg can, so Fix 3 still gets its turn.
             if apply is regroup and isinstance(error, StreamfixError):
@@ -244,13 +344,12 @@ def fix(original: Video, video: Video, steps: list, report: Report, result: dict
         print()
         if reencoded:
             raise StreamfixError("The header is still too big at 30 fps.")
-        raise StreamfixError("Could not fix without re-encoding. You can try --30fps.")
-
-    finish(label, saved, original, copy, result)
-    if apply is faststart and not video.no_length:
-        note(result, "Note", "Header position may not be the cause. If the copy won't play either, it is something else.")
-    if apply is retime:
-        note(result, "Note", "Check the audio sync near the end of the copy.")
+        if video.path.stat().st_size > FREE_LIMIT:  # each part gets a smaller header
+            advice = "Run again and choose to split the video into parts."
+        else:
+            advice = "You can try --30fps."
+        raise StreamfixError(f"Could not fix without re-encoding. {advice}")
+    return label, apply, saved, copy
 
 
 def handle(path: Path, args: argparse.Namespace, result: dict) -> int:
@@ -363,7 +462,7 @@ def run(argv: list[str]) -> int:
 
 
 def empty_result() -> dict:
-    keys = ("header", "streams", "tracks", "cause", "fix", "output", "copy", "report", "error", "seconds_missing")
+    keys = ("header", "streams", "tracks", "cause", "fix", "output", "parts", "copy", "report", "error", "seconds_missing")
     return dict.fromkeys(keys) | {"notes": []}
 
 

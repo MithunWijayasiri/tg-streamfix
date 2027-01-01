@@ -1,4 +1,5 @@
 import itertools
+import math
 import os
 import re
 from bisect import bisect_right
@@ -13,12 +14,18 @@ from .tools import find, run
 TRACK_TYPES = ("video", "audio", "subtitle")
 # Without -map, FFmpeg keeps only one track per type.
 MAPS = ["-map", "0:v?", "-map", "0:a?", "-map", "0:s?"]
+# Without cover art (V): the segment muxer can't divide it.
+SPLIT_MAPS = ["-map", "0:V?", "-map", "0:a?", "-map", "0:s?"]
+FREE_LIMIT = 2000 * 1024 * 1024  # largest upload without Telegram Premium
+PREMIUM_LIMIT = 4000 * 1024 * 1024
+PART_SIZE = 1900 * 1024 * 1024  # aimed for, so that uneven seek points don't push a part over FREE_LIMIT
 MAX_DURATION_CHANGE = 0.1  # seconds
 MAX_TIME_SHIFT = 0.05  # seconds a single frame may move
 AUDIO_TIMING_LIMIT = 32768  # timing entries, 256 KB of the header
 COPY_NAME = re.compile(r"_(streamfix|fixed|30fps)(_\d+)?$")  # what free_output_path() adds; "_fixed" until 0.1.0
 SEEK_GAP = 60  # frames between seek points after re-encoding, 2 seconds at 30 fps
 
+ALREADY_30FPS = "The video is already 30 fps or lower."
 GPU_MISSING = "GPU encoding not available. Update the Nvidia driver, or run again with --cpu (very slow)."
 
 
@@ -35,6 +42,41 @@ def recover(source: Video, target: Path, report: Report) -> None:
     seconds = int(source.cut_at * 1000) / 1000
     args = ["-v", "warning", "-copyts", "-i", str(source.path), *MAPS, "-c", "copy", "-t", str(seconds)]
     run("Recovering", "ffmpeg", [*args, "-movflags", "+faststart", str(target)], report, seconds)
+
+
+def split(source: Video, folder: Path, report: Report) -> list[Video]:
+    """Cut a video at seek points into parts under FREE_LIMIT, and check them against it."""
+    times = ",".join(f"{time:.3f}" for time in split_times(source, report))
+    args = ["-v", "warning", "-i", str(source.path), *SPLIT_MAPS, "-c", "copy", "-f", "segment"]
+    args += ["-segment_times", times, "-reset_timestamps", "1", "-segment_format", "mp4"]
+    # With FFmpeg's default movie timescale, MP4Box regroups only part of the file.
+    args += ["-segment_format_options", "movie_timescale=1000:movflags=+faststart"]
+    # The muxer reads "%" in the whole path as part of its numbering.
+    pattern = str(folder).replace("%", "%%") + os.sep + "part%03d.mp4"
+    run("Splitting", "ffmpeg", [*args, pattern], report, length(source))
+    parts = [read_video(path, report) for path in sorted(folder.glob("part*.mp4"))]
+    verify_split(source, parts, report)
+    return parts
+
+
+def split_times(source: Video, report: Report) -> list[float]:
+    """Times of the seek points that divide the video into parts of about equal size."""
+    main = str(main_video(source)["index"])
+    args = ["-v", "error", "-show_entries", "packet=stream_index,pts_time,size,flags", "-of", "compact"]
+    before, keys = 0, []
+    for row in run("Reading packets", "ffprobe", [*args, "-i", str(source.path)], report).splitlines():
+        packet = dict(field.split("=", 1) for field in row.split("|") if "=" in field)
+        if packet.get("pts_time", "N/A") != "N/A" and packet["stream_index"] == main and "K" in packet["flags"]:
+            keys.append((before, float(packet["pts_time"])))
+        before += int(packet.get("size", 0))
+    count = math.ceil(source.path.stat().st_size / PART_SIZE)
+    cuts = {min(keys, key=lambda key: abs(key[0] - before * i / count))[1] for i in range(1, count) if keys}
+    # FFmpeg counts from the start of this track, even if another starts earlier, and cuts at the first seek point
+    # from the given time on, so a bit early.
+    times = sorted(time - keys[0][1] - 0.5 for time in cuts if time - keys[0][1] > 0.5)
+    if not times:
+        raise StreamfixError("Cannot split: the video has no seek point to cut at.")
+    return times
 
 
 def regroup(source: Video, target: Path, report: Report) -> None:
@@ -103,17 +145,14 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     """Encode the first video track again at 30 fps and about the same bitrate. Other tracks are copied."""
     videos = [s for s in source.streams if s["codec_type"] == "video"]
     video = main_video(source)
-    rate = Fraction(video["r_frame_rate"])
-    average = video["avg_frame_rate"]  # 0/0 when unknown
-    # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
-    if rate <= 30 and (average == "0/0" or Fraction(average) < 31):
-        raise StreamfixError("The video is already 30 fps or lower.")
+    if not above_30fps(source):
+        raise StreamfixError(ALREADY_30FPS)
     bitrate = video_bitrate(source, video)
     find("ffmpeg")  # or the GPU check would blame the GPU
     find("MP4Box")  # fail now, not after a long encode
     if "hevc_nvenc" in encoder:
         check_gpu(report)
-    fps = "30000/1001" if rate.denominator == 1001 else "30"
+    fps = "30000/1001" if Fraction(video["r_frame_rate"]).denominator == 1001 else "30"
 
     nth = f"v:{videos.index(video)}"  # cover art can come before the video
 
@@ -126,6 +165,13 @@ def reencode(source: Video, target: Path, report: Report, decoder: list[str], en
     interleave(step, target, report)
 
 
+def above_30fps(source: Video) -> bool:
+    video = main_video(source)
+    average = video["avg_frame_rate"]  # 0/0 when unknown
+    # A video that starts at 30 fps and goes on at 60 reports r_frame_rate 30, so the average is checked too.
+    return Fraction(video["r_frame_rate"]) > 30 or average != "0/0" and Fraction(average) >= 31
+
+
 def length(video: Video) -> float:
     """Seconds, to measure progress against."""
     return max((float(s.get("duration", 0)) for s in video.streams), default=0)
@@ -136,7 +182,7 @@ def main_video(source: Video) -> dict:
     for stream in source.streams:
         if stream["codec_type"] == "video" and not stream["disposition"]["attached_pic"]:
             return stream
-    raise StreamfixError("There is no video track to re-encode.")
+    raise StreamfixError("There is no video track.")
 
 
 def check_gpu(report: Report) -> None:
@@ -194,6 +240,45 @@ def verify(source: Video, target: Path, report: Report) -> Video:
         if any(abs(a - b) > MAX_DURATION_CHANGE for a, b in zip(before, after)):
             raise StreamfixError(f"The fixed copy was rejected: the length of its {kind} changed.")
     return copy
+
+
+def verify_split(source: Video, parts: list[Video], report: Report) -> None:
+    """Check that the parts hold all of the original between them, with audio and video still in step."""
+    if any(part.cut_at is not None for part in parts):
+        raise StreamfixError("The parts were rejected: the data of one is cut off.")
+    # Chapter thumbnails have a track, unlike cover art, but SPLIT_MAPS leaves out both.
+    pictures = [int(s["id"], 16) for s in source.streams if s["disposition"]["attached_pic"]]
+    source = source._replace(tracks=[t for t in source.tracks if t.id not in pictures])
+    if any(t.has_cuts for v in [source, *parts] for t in v.tracks if t.kind in ("vide", "soun")):
+        raise StreamfixError("The parts were rejected: cuts in an edit list make their timing uncheckable.")
+    if any(part.path.stat().st_size > FREE_LIMIT for part in parts):
+        raise StreamfixError("The parts were rejected: one is still over 2 GB.")
+    if any(len(durations(part.streams, "subtitle")) != len(durations(source.streams, "subtitle")) for part in parts):
+        raise StreamfixError("The parts were rejected: a subtitle track is missing.")
+    # How far each sample of a part is from where the original has it. A part starts later, so only the spread counts.
+    shifts: list[list[float]] = [[] for _ in parts]
+    for kind in ("vide", "soun"):
+        before = [t for t in source.tracks if t.kind == kind]
+        after = [[t for t in part.tracks if t.kind == kind] for part in parts]
+        if any(len(tracks) != len(before) for tracks in after):
+            raise StreamfixError("The parts were rejected: a video or audio track is missing.")
+        for i, old in enumerate(before):
+            times, new_times = old.sample_times(), [tracks[i].sample_times() for tracks in after]
+            # FFmpeg drops what an edit list hides well before the start, as after a trim without re-encoding.
+            missing = len(times) - sum(map(len, new_times))
+            if missing < 0 or missing and times[missing - 1] >= 0:
+                raise StreamfixError("The parts were rejected: some video or audio data is missing.")
+            at = missing
+            for part_shifts, new in zip(shifts, new_times):
+                part_shifts += [a - b for a, b in zip(times[at : at + len(new)], new)]
+                at += len(new)
+            dropped = bisect_right(old.keys, missing) if old.keys else missing
+            if sum(tracks[i].seek_points for tracks in after) < old.seek_points - dropped:
+                raise StreamfixError("The parts were rejected: seek points are missing.")
+    spread = max((max(s) - min(s) for s in shifts if s), default=0)
+    report.add(f"Largest time shift within a part: {spread:.4f} s")
+    if spread > MAX_TIME_SHIFT:
+        raise StreamfixError("The parts were rejected: their timing moved too far from the original.")
 
 
 def verify_recovery(source: Video, copy: Video) -> None:

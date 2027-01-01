@@ -75,7 +75,7 @@ class Entry:
 
     def close(self, stopped: State | None = None) -> None:
         """Set the final state from the result. `stopped` is the state if no copy was saved."""
-        if self.result.get("output"):
+        if self.result.get("output") or self.result.get("parts"):
             self.state = State.FIXED
         else:
             self.state = stopped or (
@@ -87,7 +87,8 @@ class Entry:
         result, color = self.result, self.state.value[1]
         report = result.get("report")
         main = {
-            State.FIXED: lambda: f"fixed, saved as {Path(result['output']).name}",
+            State.FIXED: lambda: "fixed, saved as "
+            + ", ".join(Path(path).name for path in result.get("parts") or [result["output"]]),
             State.FINE: lambda: "no known issue found",
             State.FOUND: lambda: result["cause"].replace("_", " "),
             State.FAILED: lambda: f"failed: {result['error']}",
@@ -169,6 +170,8 @@ class Window(tools.Screen):
         self.queue: list[Entry] = []
         self.keys: Queue[str] = Queue()
         self.typed = ""
+        self.question: list[str] | None = None
+        self.answer: str | None = None
         self.hold = False  # a key or Ctrl+C keeps the window open
         self.countdown: int | None = None
         self.shown: object = None
@@ -254,6 +257,17 @@ class Window(tools.Screen):
                 entry.progress, entry.percent = text, percent
         self.draw()
 
+    def ask(self, question: list[str]) -> str:
+        self.step("Waiting for your choice")
+        self.answer, self.question = None, question
+        try:
+            while self.answer is None:
+                self.draw()
+                time.sleep(0.05)
+            return self.answer
+        finally:
+            self.question = None
+
     def read(self) -> None:
         for text in read_console():
             self.keys.put(text)
@@ -280,6 +294,10 @@ class Window(tools.Screen):
                 self.draw()  # also when the window was resized
                 continue
             self.hold = True
+            # A held key arrives as "22". A dropped path is never just these.
+            if self.question and set(text) in ({"1"}, {"2"}):
+                self.answer = text[0]
+                continue
             dropped = len(text) > 2  # typed keys arrive one by one
             for char in text:
                 if char == "\r":
@@ -334,7 +352,10 @@ class Window(tools.Screen):
     def footer(self) -> list[Line]:
         lines: list[Line] = []
         states = [entry.state for entry in self.queue]
-        if any(state in OPEN for state in states):
+        if question := self.question:
+            lines += [[(" " + text, YELLOW)] for text in question]
+            lines.append([(" Press 1 or 2.", WHITE)])
+        elif any(state in OPEN for state in states):
             lines.append([(" Drag more videos here at any time. Ctrl+C cancels the current one.", GREY)])
         elif not states:
             lines.append([(" Close the window to quit.", GREY)])

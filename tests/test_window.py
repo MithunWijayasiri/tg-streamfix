@@ -1,6 +1,7 @@
 import time
 import tomllib
 from pathlib import Path
+from threading import Timer
 from types import SimpleNamespace
 
 import pytest
@@ -379,3 +380,48 @@ def test_tall_result_does_not_hide_shorter_ones():
     text = text_of(shown, height=31)
     assert "sample_4.mp4 " in text and "sample_0.mp4 " not in text
     assert "sample_5.mp4 " in text
+
+
+@pytest.mark.parametrize("key", ["2", "22"], ids=["key", "held"])
+def test_question_is_answered_with_a_key(key):
+    answers, pages = [], []
+
+    def handle(video, result):
+        def press():
+            pages.append(text_of(shown))
+            shown.keys.put(key)
+
+        Timer(0.2, press).start()
+        answers.append(shown.ask(["This video is over 2 GB."]))
+
+    shown = Window(handle)
+    shown.run(["sample_a.mp4"])
+    assert answers == ["2"]
+    assert "This video is over 2 GB." in pages[0] and "Press 1 or 2." in pages[0]
+
+
+def test_video_dropped_just_before_a_question_joins_the_queue(tmp_path):
+    second = tmp_path / "sample_b.mp4"
+    second.touch()
+    handled = []
+
+    def handle(video, result):
+        handled.append(video)
+        if len(handled) == 1:
+            shown.typed = str(second)  # arrived, but not queued yet
+            Timer(0.2, shown.keys.put, ["2"]).start()
+            shown.ask(["This video is over 2 GB."])
+
+    shown = Window(handle)
+    shown.run(["sample_a.mp4"])
+    assert handled == ["sample_a.mp4", str(second)]
+
+
+def test_lists_the_parts_of_a_split_video():
+    shown = Window(lambda video, result: None)
+    shown.add(["sample_a.mp4"])
+    entry = shown.queue[0]
+    entry.result["parts"] = [r"C:\sample_a_part1_streamfix.mp4", r"C:\sample_a_part2_streamfix.mp4"]
+    entry.close()
+    assert entry.state is State.FIXED
+    assert entry.outcome()[0][0] == "fixed, saved as sample_a_part1_streamfix.mp4, sample_a_part2_streamfix.mp4"

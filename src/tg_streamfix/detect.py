@@ -12,6 +12,7 @@ from .tools import run
 from .tracks import Track, read_tracks
 
 # Telegram Desktop gives up after reading 8 MiB without starting playback; 7 leaves a safety margin.
+# TODO: raise to 7.5 once a real video with a header that big plays. Generated ones already do.
 HEADER_LIMIT = 7 * 1024 * 1024
 MAX_FRAME_AREA = 3840 * 2160  # Telegram Desktop's own limit
 

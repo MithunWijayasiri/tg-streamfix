@@ -10,6 +10,8 @@ This usually happens because the video's header is too big, or sometimes because
 
 Telegram Desktop can play a video while it downloads, but gives up if the MP4's header (its index of the video) is too big. tg-streamfix checks the header, applies the lightest fix that works and saves the result as a new file.
 
+A video over 2 GB can only be uploaded whole with Telegram Premium, so tg-streamfix asks whether to keep one file or [split it](#videos-over-2-gb).
+
 It also fixes an MP4 whose end is missing, such as the first part of a file that was split: it keeps the complete part, as long as the header is at the start.
 
 ## Install
@@ -70,6 +72,8 @@ Videos are done one after another, and a failure does not stop the others. Ctrl+
 
 To copy text such as an error, select it with the mouse and press Enter. While text is selected, the page stands still, but the fix goes on.
 
+For a video over 2 GB, the window asks what to do: press 1 or 2. See [Videos over 2 GB](#videos-over-2-gb).
+
 The exe window uses no options unless you start it with some, for example from a shortcut with `--30fps` added to its target. They then apply to every video in that window.
 
 ### Terminal
@@ -90,6 +94,22 @@ To fix every MP4 in a folder, name the folder instead of a video. A summary at t
 
 A progress bar shows while FFmpeg or MP4Box works, but not when the output is piped or with `--json`.
 
+### Videos over 2 GB
+
+Without Telegram Premium, an upload can be up to 2 GB. For a bigger video, tg-streamfix asks before it starts:
+
+```
+This video is over 2 GB.
+1  keep one file (Telegram Premium, up to 4 GB)
+2  split into parts under 2 GB
+```
+
+Splitting cuts the video at jump points into parts of about equal size, without re-encoding, then fixes each part as needed. They are saved as `sample_a_part1_streamfix.mp4`, `sample_a_part2_streamfix.mp4` and so on. Before saving, it checks that the parts hold the video and audio, still in sync. If one part fails, none is saved. With `--30fps`, a part that is already at 30 fps or lower is not re-encoded.
+
+Cover art and chapters are left out. With some videos, a few frames at the start of a part don't show. Splitting needs free disk space of about twice the video's size, or three times for an incomplete file.
+
+Over 4 GB, the video is split without asking. When tg-streamfix can't ask (piped output or `--json`), it keeps one file and says so.
+
 ### Options
 
 | Option | Effect |
@@ -104,6 +124,7 @@ A progress bar shows while FFmpeg or MP4Box works, but not when the output is pi
 | Problem | Fix |
 | --- | --- |
 | File is incomplete | The complete part is copied first, up to where the data runs out, then the fixes below follow if needed. The missing end is lost |
+| Video over 2 GB | If you choose to split it, it is cut into parts first, then the fixes below follow for each part |
 | Header at the end | Fix 1 moves it to the start. If that leaves it too big, Fix 2 and 3 follow |
 | Header gives no video length (likely cause, not yet confirmed by a playback test) | Fix 1 writes the header again, with the length |
 | Header exceeds the size limit | Fix 2 regroups the video data to reduce the header size |
@@ -130,11 +151,12 @@ The copy is saved next to the original (`sample_a_streamfix.mp4`, or `sample_a_3
 | `Header position may not be the cause` | Try the fixed copy. If it won't play either, the cause is something else |
 | `Check the audio sync near the end of the copy` | Play the end of the fixed copy and check that sound and picture match |
 | `Data tracks left out` | Extras such as timecode were not copied. Video, audio and subtitles are unaffected |
-| `Cannot rebuild safely` or `Could not fix without re-encoding` | Try `--30fps`. It only helps videos above 30 fps |
+| `Cannot rebuild safely` or `Could not fix without re-encoding` | If the video is over 2 GB, run again and choose to split it: each part gets a smaller header. Otherwise try `--30fps`, which only helps videos above 30 fps |
 | `The fixed copy was rejected` | The copy failed a check and was not saved. If the video is above 30 fps, try `--30fps` if you haven't already |
 | `GPU encoding not available` | Update the Nvidia driver, or add `--cpu` (very slow) |
 | `already 30 fps or lower`, `no video track` or `bitrate of the video is unknown` | `--30fps` can't help with this video |
 | `still too big at 30 fps` | tg-streamfix can't fix this video |
+| `Cannot split` or `The parts were rejected` | The video could not be split safely, and no part was saved. With Telegram Premium, keep one file |
 | `failed. Details are in the report` | FFmpeg or MP4Box stopped with an error. See Reports below |
 
 ## Reports
